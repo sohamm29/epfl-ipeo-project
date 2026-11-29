@@ -1,6 +1,6 @@
 # Image Processing and Earth Observation Semester Project
 
-bla bla bla
+Deep Learning Earth Observation Project to monitor development of Glacier calving as a side-effect and indicator of climate change and its rapid progression. 
 
 <!-- Badge URLs point at this repository; update the owner/repo path after generating a new repository from this template -->
 [![CI](https://github.com/sohamm29/epfl-ipeo-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sohamm29/epfl-ipeo-project/actions/workflows/ci.yml)
@@ -54,10 +54,13 @@ Install dependencies using [uv](https://docs.astral.sh/uv/):
 uv sync --all-extras --dev
 ```
 
+Download Glacier Dataset [here](https://drive.google.com/file/d/1FFW5DyvlSHXESH1Fn7cBlG_e_bCKNa81/view), save it under project root (`epfl-ipeo-project/data.zip`). Create `.env` file from `.env.example` and fill it out.
 
 ```bash
-uv run src/main.py
+cp .env.example .env
 ```
+
+Once this is done, you can use the main notebook found at `src/main.ipynb`.
 
 ### CI Checks
 
