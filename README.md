@@ -1,6 +1,6 @@
 # Image Processing and Earth Observation Semester Project
 
-bla bla bla
+Deep Learning Earth Observation Project to monitor development of Glacier calving as a side-effect and indicator of climate change and its rapid progression. 
 
 <!-- Badge URLs point at this repository; update the owner/repo path after generating a new repository from this template -->
 [![CI](https://github.com/sohamm29/epfl-ipeo-project/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sohamm29/epfl-ipeo-project/actions/workflows/ci.yml)

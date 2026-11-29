@@ -1,11 +1,14 @@
 import enum
-from matplotlib.colors import ListedColormap, BoundaryNorm
+
+from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
+
 
 class GlacierClasses(enum.IntEnum):
     """
     Enum Class depicting Mapping of Class to their Grayscale Value.
     """
+
     NA = 0
     ROCK = 64
     GLACIER = 127
