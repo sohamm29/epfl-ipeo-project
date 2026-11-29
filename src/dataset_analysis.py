@@ -1,13 +1,15 @@
-import zipfile
-from pathlib import Path
-from loguru import logger
-from matplotlib import pyplot as plt
-from PIL import Image
-from typing import Dict, Any
-from ipywidgets import interact, IntSlider
-from matplotlib.image import imread
 import re
+import zipfile
 from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from data_types import GlacierClasses
+from ipywidgets import IntSlider, interact
+from matplotlib import pyplot as plt
+from matplotlib.image import imread
+from PIL import Image
+
 
 def load_dataset_zip(zip_file_path: Path, output_dir_path: Path) -> None:
     """
@@ -23,10 +25,11 @@ def load_dataset_zip(zip_file_path: Path, output_dir_path: Path) -> None:
         zip_ref.extractall(path=output_dir_path)
 
 
-def general_dataset_metrics(dir_path: Path) -> Dict:
+def general_dataset_metrics(dir_path: Path) -> dict:
     """
-    Gets general information on the glacier 'glacier_name' found within the training dataset at path 'dir_path', 
-    and their spread and metrics. Plots and prints important information.
+    Gets general information on the glacier 'glacier_name' found
+    within the training dataset at path 'dir_path' and their spread and metrics.
+    Plots and prints important information.
     """
 
     # creates a map from glacier name to glacier size
@@ -35,9 +38,9 @@ def general_dataset_metrics(dir_path: Path) -> Dict:
         regex = fp.name.split("_", 1)
         name = regex[0]
         date = regex[1]
-        year = date.split("-")[0]            
+        year = date.split("-")[0]
 
-        stats: Dict[str, Any] = glacier_stats.get(name, {})
+        stats: dict[str, Any] = glacier_stats.get(name, {})
 
         # get picture dimensions
         if stats.get("size_picture") is None:
@@ -48,8 +51,8 @@ def general_dataset_metrics(dir_path: Path) -> Dict:
 
         # get information on which years are available, and how many pictures per year
         date_regex = date.split("-")
-        year = date_regex[0]     
-        timings = stats.get("timings", {})   
+        year = date_regex[0]
+        timings = stats.get("timings", {})
         timings[year] = timings.get(year, 0) + 1
         stats["timings"] = timings
 
@@ -57,6 +60,7 @@ def general_dataset_metrics(dir_path: Path) -> Dict:
         glacier_stats[name] = stats
 
     return glacier_stats
+
 
 def get_date(filename: Path) -> datetime | None:
     """Extract the date from e.g. SI_2014-12-22_TSX_20_2_125.png"""
@@ -66,6 +70,7 @@ def get_date(filename: Path) -> datetime | None:
     else:
         return None
 
+
 def view_glacier(glacier_name: str, images_path: Path, ground_truth_path: Path):
     """
     Visualizer to see dataset, only works in notebook as it uses ipynb tooling.
@@ -74,12 +79,11 @@ def view_glacier(glacier_name: str, images_path: Path, ground_truth_path: Path):
     ground_truth_list = sorted(ground_truth_path.glob(f"{glacier_name}_*"))
 
     def show(idx):
-
-
-
         fig, axs = plt.subplots(1, 2, figsize=(8, 4))
         axs[0].imshow(imread(images_list[idx]), cmap="gray")
-        axs[1].imshow(imread(ground_truth_list[idx]), cmap="gray")
+        axs[1].imshow(imread(ground_truth_list[idx]), cmap=GlacierClasses.get_cmap())
+        axs[1].legend(handles=GlacierClasses.legend_handles(), loc="lower right", fontsize=8)
+
         for ax in axs:
             ax.axis("off")
         fig.suptitle(f"{get_date(images_list[idx]):%B %Y}", y=0.02)
