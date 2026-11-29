@@ -6,7 +6,9 @@ readme = "README.md"
 requires-python = ">=3.12"
 # Runtime dependencies for your application go here.
 dependencies = [
+    "loguru>=0.8.0",
     "numpy>=2.5.3",
+    "python-dotenv>=1.2.4",
     "torch>=2.15.0",
 ]
 
