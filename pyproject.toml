@@ -5,7 +5,10 @@ description = "Course Project for Image Processing for Earth Observation"
 readme = "README.md"
 requires-python = ">=3.12"
 # Runtime dependencies for your application go here.
-dependencies = []
+dependencies = [
+    "numpy>=2.5.3",
+    "torch>=2.15.0",
+]
 
 [dependency-groups]
 # Development and tooling dependencies. Not installed in production.
@@ -16,6 +19,9 @@ dev = [
     "pyright>=1.1.391",
     "coverage>=7.9.2",
     "pytest>=8.4.1",
+    "ipywidgets>=8.1.9",
+    "jupyter-contrib-nbextensions>=0.7.0",
+    "matplotlib>=3.11.2",
 ]
 
 [tool.ruff]
