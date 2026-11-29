@@ -1,4 +1,4 @@
-# Image Processing and Earth Observation Semester Project: cool ass name
+# Image Processing and Earth Observation Semester Project
 
 bla bla bla
 
@@ -78,7 +78,7 @@ Before pushing, run the local CI script to ensure everything passes:
 This script runs:
 
 - `uv sync --all-extras --dev` (dependency check)
-- `pre-commit` hooks across all files (checks file shebangs, checks linting and so on)
+- `pre-commit` hooks across all files (checks file shebangs, checks linting and so on) with `uv run pre-commit run -a`
 
 Fix any reported issues until `./scripts/ci.sh` (or `.\scripts\ci.ps1` on Windows) completes without errors.
 
@@ -100,4 +100,4 @@ Comprehensive documentation is available in the `docs/` directory:
 
 - [Soham Malhotra](https://github.com/sohamm29)
 - [Justin Lungu](https://github.com/JustinLungu)
-- [Edouard Egger](https://github.com/sohamm29)
+- [Edouard Egger](https://github.com/eegger4422)
