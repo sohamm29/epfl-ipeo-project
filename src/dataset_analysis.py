@@ -13,7 +13,8 @@ from PIL import Image
 
 def load_dataset_zip(zip_file_path: Path, output_dir_path: Path) -> None:
     """
-    Load and extract dataset zip.
+    Load and extract dataset zip from 'zip_file_path' and outputs to 'output_dir_path'.
+    Raises an exception if 'zip_file_path' could not be found.
     """
     if not zip_file_path.exists():
         raise Exception(
@@ -27,9 +28,8 @@ def load_dataset_zip(zip_file_path: Path, output_dir_path: Path) -> None:
 
 def general_dataset_metrics(dir_path: Path) -> dict:
     """
-    Gets general information on the glacier 'glacier_name' found
-    within the training dataset at path 'dir_path' and their spread and metrics.
-    Plots and prints important information.
+    Gets general information on dataset found
+    within the training dataset at path 'dir_path' and computes metrics.
     """
 
     # creates a map from glacier name to glacier size

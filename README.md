@@ -54,13 +54,7 @@ Install dependencies using [uv](https://docs.astral.sh/uv/):
 uv sync --all-extras --dev
 ```
 
-Download Glacier Dataset [here](https://drive.google.com/file/d/1FFW5DyvlSHXESH1Fn7cBlG_e_bCKNa81/view), save it under project root (`epfl-ipeo-project/data.zip`). Create `.env` file from `.env.example` and fill it out.
-
-```bash
-cp .env.example .env
-```
-
-Once this is done, you can use the main notebook found at `src/main.ipynb`.
+Download Glacier Dataset [here](https://drive.google.com/file/d/1FFW5DyvlSHXESH1Fn7cBlG_e_bCKNa81/view), save it under project root (`epfl-ipeo-project/data.zip`). Once this is done, you can use the main notebook found at `src/main.ipynb`.
 
 ### CI Checks
 
