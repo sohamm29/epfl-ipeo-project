@@ -21,8 +21,7 @@ epfl-ipeo-project/
 ├── assets/                             # Image files, pictures etc.
 ├── docs/                               # Documentation files
 ├── sandbox/                            # Sandbox folder used for ideation and testing
-├── utils/                              # Helper functionalities used within report.ipynb
-├── report.ipynb                        # Main code consolidated within a report
+├── src/                                # Main folder, with all code and report.ipynb
 ├── .gitattributes                      # General git configuration (remap all CRLF to LF, for uniform line endings)
 ├── .gitignore                          # Files to ignore when commiting to remote (e.g. venv or cache)
 ├── .pre-commit-config.yaml             # Pre-commit hooks config
