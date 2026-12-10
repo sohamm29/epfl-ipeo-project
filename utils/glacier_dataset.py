@@ -2,7 +2,7 @@ import torch
 import torchvision.transforms as T
 from torch.utils.data import Dataset
 
-from src.config import CONFIG, GlacierDatasetConfig
+from utils.config import CONFIG, GlacierDatasetConfig
 
 mean = torch.tensor([0.504, 0.504, 0.503])
 std = torch.tensor([0.019, 0.018, 0.018])
