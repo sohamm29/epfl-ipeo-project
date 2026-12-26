@@ -3,6 +3,9 @@ runtime:
 
 glacier_dataset:
   tile_size: 256
-  padded_image_dim: 1024
-  mean: 0.4
-  std_dev: 1.5
+  val_split: 0.1
+  seed: 42
+  batch_size: 16
+  num_workers: 4
+  mean: 0.278
+  std_dev: 0.275

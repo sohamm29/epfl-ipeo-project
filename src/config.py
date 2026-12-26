@@ -8,24 +8,34 @@ CONFIG_PATH = Path(__file__).with_name("config.yaml")
 
 @dataclass(frozen=True)
 class RuntimeConfig:
+    """Runtime execution flags."""
+
     debug: bool
 
 
 @dataclass(frozen=True)
 class GlacierDatasetConfig:
+    """Dataset tiling, splitting, normalization, and DataLoader parameters."""
+
     tile_size: int
-    padded_image_dim: int
+    val_split: float
+    seed: int
+    batch_size: int
+    num_workers: int
     mean: float
     std_dev: float
 
 
 @dataclass(frozen=True)
 class AppConfig:
+    """Top-level application configuration loaded from config.yaml."""
+
     runtime: RuntimeConfig
     glacier_dataset: GlacierDatasetConfig
 
     @classmethod
     def load(cls, path: Path = CONFIG_PATH) -> "AppConfig":
+        """Load configuration from a YAML file."""
         with open(path) as f:
             raw = yaml.safe_load(f)
 
