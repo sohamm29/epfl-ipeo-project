@@ -8,7 +8,6 @@ from typing import Any
 import numpy as np
 from loguru import logger
 from PIL import Image
-
 from utils.data_types import GlacierClasses, RadarBand
 
 

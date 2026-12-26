@@ -10,7 +10,6 @@ from ipywidgets import IntSlider, interact
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
 from PIL import Image
-
 from utils.data_types import GlacierClasses, RadarBand
 
 
