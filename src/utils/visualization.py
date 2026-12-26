@@ -1,0 +1,395 @@
+"""Visualization utilities for the CaFFe glacier SAR dataset and dataset metrics."""
+
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from ipywidgets import IntSlider, interact
+from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
+from PIL import Image
+
+from utils.data_types import GlacierClasses, RadarBand
+
+
+def _get_date(filename: Path) -> datetime | None:
+    """Extract the date from filename e.g. SI_2014-12-22_TSX_20_2_125.png."""
+    match = re.search(r"\d{4}-\d{2}-\d{2}", filename.name)
+    if match:
+        return datetime.strptime(match.group(), "%Y-%m-%d")
+    return None
+
+
+def view_glacier(glacier_name: str, images_path: Path, ground_truth_path: Path) -> None:
+    """
+    Interactive notebook visualizer for SAR glacier images alongside ground-truth zone masks.
+    """
+    images_list = sorted(images_path.glob(f"{glacier_name}_*"))
+    ground_truth_list = sorted(ground_truth_path.glob(f"{glacier_name}_*"))
+
+    def show(idx: int) -> None:
+        fig, axs = plt.subplots(1, 2, figsize=(8, 4))
+        sar_img = np.asarray(Image.open(images_list[idx]))
+        # Remap {0, 64, 127, 254} to {0..3} so uneven spacing or missing classes don't shift colors.
+        gt_indices = GlacierClasses.to_class_indices(np.asarray(Image.open(ground_truth_list[idx])))
+
+        axs[0].imshow(sar_img, cmap="gray", vmin=0, vmax=255)
+        axs[1].imshow(
+            gt_indices,
+            cmap=GlacierClasses.get_cmap(),
+            vmin=0,
+            vmax=len(GlacierClasses) - 1,
+        )
+        axs[1].legend(handles=GlacierClasses.legend_handles(), loc="lower right", fontsize=8)
+
+        for ax in axs:
+            ax.axis("off")
+
+        img_date = _get_date(images_list[idx])
+        title = f"{img_date:%B %Y}" if img_date is not None else images_list[idx].name
+        fig.suptitle(title, y=0.02)
+        plt.show()
+
+    interact(show, idx=IntSlider(min=0, max=len(images_list) - 1, description="Image"))
+
+
+def plot_general_dataset_metrics(glacier_stats: dict[str, Any], show: bool = True) -> Figure | None:
+    """
+    Plot image counts, image dimensions, and yearly acquisition distribution across glaciers.
+    """
+    glaciers = sorted(glacier_stats.keys())
+    counts = [glacier_stats[g]["num_pictures"] for g in glaciers]
+    sizes = [glacier_stats[g]["size_picture"] for g in glaciers]
+
+    all_years = sorted({year for stats in glacier_stats.values() for year in stats["timings"]})
+
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.5))
+
+    # Left panel: image count and spatial dimensions per glacier
+    bars = axs[0].bar(glaciers, counts, color="steelblue", edgecolor="black", alpha=0.85)
+    for bar, count, (w, h) in zip(bars, counts, sizes, strict=True):
+        axs[0].text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + max(counts) * 0.02,
+            f"{count}\n({w}×{h})",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+        )
+    axs[0].set_title("Images & Dimensions per Glacier")
+    axs[0].set_xlabel("Glacier")
+    axs[0].set_ylabel("Number of Images")
+    axs[0].set_ylim(0, max(counts) * 1.2)
+    axs[0].grid(axis="y", linestyle="--", alpha=0.4)
+
+    # Right panel: stacked yearly image count by glacier
+    bottom = np.zeros(len(all_years))
+    x_pos = np.arange(len(all_years))
+    for glacier in glaciers:
+        yearly_counts = np.array([glacier_stats[glacier]["timings"].get(y, 0) for y in all_years])
+        axs[1].bar(x_pos, yearly_counts, bottom=bottom, label=glacier, alpha=0.9)
+        bottom += yearly_counts
+
+    axs[1].set_title("Temporal Distribution of Acquisitions")
+    axs[1].set_xlabel("Year")
+    axs[1].set_ylabel("Number of Images")
+    axs[1].set_xticks(x_pos)
+    axs[1].set_xticklabels(all_years, rotation=45, ha="right", fontsize=8)
+    axs[1].legend(title="Glacier", fontsize=8)
+    axs[1].grid(axis="y", linestyle="--", alpha=0.4)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_glacier_intensity_stats(intensity_stats: dict[str, Any], show: bool = True) -> Figure | None:
+    """
+    Plot per-glacier SAR pixel mean ± std_dev alongside the macro average across glaciers.
+    """
+    per_glacier = intensity_stats["per_glacier"]
+    avg = intensity_stats["average"]
+    normalized = intensity_stats.get("normalized", True)
+
+    glaciers = sorted(per_glacier.keys())
+    means = [per_glacier[g]["mean"] for g in glaciers]
+    stds = [per_glacier[g]["std_dev"] for g in glaciers]
+    x_pos = np.arange(len(glaciers))
+
+    fig, ax = plt.subplots(figsize=(8.5, 4.8))
+    ax.errorbar(
+        x_pos,
+        means,
+        yerr=stds,
+        fmt="o",
+        color="navy",
+        ecolor="steelblue",
+        elinewidth=2,
+        capsize=6,
+        markersize=7,
+        label="Glacier Mean ± Std Dev",
+    )
+
+    ax.axhline(
+        avg["mean"],
+        color="crimson",
+        linestyle="--",
+        linewidth=1.5,
+        label=f"Macro Avg Mean ({avg['mean']:.4f})",
+    )
+    ax.axhspan(
+        avg["mean"] - avg["std_dev"],
+        avg["mean"] + avg["std_dev"],
+        color="crimson",
+        alpha=0.12,
+        label=f"Macro Avg ± Std Dev ({avg['std_dev']:.4f})",
+    )
+
+    offset = 0.025 if normalized else 6.0
+    for x, m, s in zip(x_pos, means, stds, strict=True):
+        ax.text(
+            x,
+            m + s + offset,
+            f"μ={m:.3f}\nσ={s:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+        )
+
+    scale_label = "Normalized [0, 1]" if normalized else "Raw [0, 255]"
+    ax.set_title(f"Per-Glacier SAR Pixel Intensity Statistics ({scale_label})")
+    ax.set_xlabel("Glacier")
+    ax.set_ylabel("Pixel Intensity")
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels(glaciers)
+    if normalized:
+        ax.set_ylim(0, min(1.15, max(m + s for m, s in zip(means, stds, strict=True)) + 0.18))
+    ax.legend(loc="lower right", fontsize=8.5)
+    ax.grid(axis="y", linestyle="--", alpha=0.4)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_class_distribution(imbalance_stats: dict[str, Any], show: bool = True) -> Figure | None:
+    """
+    Plot overall class balance and per-glacier class proportions using GlacierClasses colors.
+    """
+    class_names: list[str] = imbalance_stats["classes"]
+    percentages: dict[str, float] = imbalance_stats["percentages"]
+    weights: dict[str, float] = imbalance_stats["class_weights"]
+    per_glacier: dict[str, Any] = imbalance_stats["per_glacier"]
+
+    colors = [GlacierClasses[name].color for name in class_names]
+    labels = [name.title() for name in class_names]
+
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.8))
+
+    # Left panel: overall pixel share per class
+    overall_vals = [percentages[name] for name in class_names]
+    bars = axs[0].bar(labels, overall_vals, color=colors, edgecolor="black", alpha=0.9)
+    for bar, name, pct in zip(bars, class_names, overall_vals, strict=True):
+        axs[0].text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + 1.2,
+            f"{pct:.1f}%\n(w={weights[name]:.2f})",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+        )
+
+    ir = imbalance_stats["imbalance_ratio"]
+    norm_ent = imbalance_stats["normalized_entropy"]
+    summary_text = f"Imbalance Ratio: {ir:.2f}x\nNorm. Entropy: {norm_ent:.3f}"
+    axs[0].text(
+        0.97,
+        0.95,
+        summary_text,
+        transform=axs[0].transAxes,
+        ha="right",
+        va="top",
+        fontsize=8.5,
+        bbox={"boxstyle": "round,pad=0.4", "facecolor": "white", "edgecolor": "gray", "alpha": 0.9},
+    )
+    axs[0].set_title("Overall Class Distribution & Inverse-Freq Weights")
+    axs[0].set_xlabel("Class")
+    axs[0].set_ylabel("Pixel Share (%)")
+    axs[0].set_ylim(0, max(overall_vals) * 1.25)
+    axs[0].grid(axis="y", linestyle="--", alpha=0.4)
+
+    # Right panel: per-glacier 100% stacked bar chart
+    glaciers = sorted(per_glacier.keys())
+    x_pos = np.arange(len(glaciers))
+    bottom = np.zeros(len(glaciers))
+
+    for name, color, label in zip(class_names, colors, labels, strict=True):
+        vals = np.array([per_glacier[g]["percentages"][name] for g in glaciers])
+        axs[1].bar(x_pos, vals, bottom=bottom, color=color, edgecolor="black", linewidth=0.5, label=label)
+        bottom += vals
+
+    axs[1].set_title("Per-Glacier Class Composition")
+    axs[1].set_xlabel("Glacier")
+    axs[1].set_ylabel("Pixel Share (%)")
+    axs[1].set_xticks(x_pos)
+    axs[1].set_xticklabels(glaciers)
+    axs[1].set_ylim(0, 105)
+    axs[1].legend(title="Class", loc="upper right", fontsize=8)
+    axs[1].grid(axis="y", linestyle="--", alpha=0.4)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_sensor_analysis(sensor_stats: dict[str, Any], show: bool = True) -> Figure | None:
+    """
+    Plot image counts, SAR pixel intensity mean ± std_dev, and yearly temporal spread per radar band.
+    """
+    per_band: dict[str, Any] = sensor_stats["per_band"]
+    bands: list[str] = sensor_stats["bands"]
+    normalized: bool = sensor_stats.get("normalized", True)
+
+    counts = [per_band[b]["num_images"] for b in bands]
+    percentages = [per_band[b]["percentage"] for b in bands]
+    means = [per_band[b]["mean"] for b in bands]
+    stds = [per_band[b]["std_dev"] for b in bands]
+    band_colors = {b: RadarBand(b).color for b in bands}
+
+    fig, axs = plt.subplots(1, 3, figsize=(15.5, 4.6))
+
+    # Left panel: overall image count and share per radar band
+    bars = axs[0].bar(
+        bands,
+        counts,
+        color=[band_colors[b] for b in bands],
+        edgecolor="black",
+        alpha=0.9,
+    )
+    for bar, count, pct in zip(bars, counts, percentages, strict=True):
+        axs[0].text(
+            bar.get_x() + bar.get_width() / 2,
+            bar.get_height() + max(counts) * 0.02,
+            f"{count}\n({pct:.1f}%)",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+        )
+    axs[0].set_title("Images per SAR Radar Band")
+    axs[0].set_xlabel("Radar Band")
+    axs[0].set_ylabel("Number of Images")
+    axs[0].set_ylim(0, max(counts) * 1.22)
+    axs[0].grid(axis="y", linestyle="--", alpha=0.4)
+
+    # Middle panel: per-band SAR pixel intensity mean ± std_dev
+    x_bands = np.arange(len(bands))
+    offset = 0.025 if normalized else 6.0
+    for x, band, mean, std in zip(x_bands, bands, means, stds, strict=True):
+        axs[1].errorbar(
+            x,
+            mean,
+            yerr=std,
+            fmt="o",
+            color=band_colors[band],
+            ecolor=band_colors[band],
+            elinewidth=2,
+            capsize=6,
+            markersize=7,
+        )
+        axs[1].text(
+            x,
+            mean + std + offset,
+            f"μ={mean:.3f}\nσ={std:.3f}",
+            ha="center",
+            va="bottom",
+            fontsize=8.5,
+        )
+    scale_label = "Normalized [0, 1]" if normalized else "Raw [0, 255]"
+    axs[1].set_title(f"SAR Intensity by Band ({scale_label})")
+    axs[1].set_xlabel("Radar Band")
+    axs[1].set_ylabel("Pixel Intensity")
+    axs[1].set_xticks(x_bands)
+    axs[1].set_xticklabels(bands)
+    if normalized:
+        axs[1].set_ylim(0, min(1.15, max(m + s for m, s in zip(means, stds, strict=True)) + 0.18))
+    axs[1].grid(axis="y", linestyle="--", alpha=0.4)
+
+    # Right panel: yearly acquisitions stacked by radar band
+    all_years = sorted({year for stats in per_band.values() for year in stats["timings"]})
+    x_years = np.arange(len(all_years))
+    bottom_years = np.zeros(len(all_years))
+    for band in bands:
+        yearly_vals = np.array([per_band[band]["timings"].get(y, 0) for y in all_years])
+        axs[2].bar(
+            x_years,
+            yearly_vals,
+            bottom=bottom_years,
+            color=band_colors[band],
+            label=band,
+            alpha=0.9,
+        )
+        bottom_years += yearly_vals
+    axs[2].set_title("Temporal Spread by SAR Radar Band")
+    axs[2].set_xlabel("Year")
+    axs[2].set_ylabel("Number of Images")
+    axs[2].set_xticks(x_years)
+    axs[2].set_xticklabels(all_years, rotation=45, ha="right", fontsize=8)
+    axs[2].legend(title="Radar Band", fontsize=8)
+    axs[2].grid(axis="y", linestyle="--", alpha=0.4)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_satellite_temporal_spread(sensor_stats: dict[str, Any], show: bool = True) -> Figure | None:
+    """
+    Plot yearly image acquisitions stacked by actual satellite name (e.g. TSX, ENVISAT, S1),
+    annotated with each satellite's radar band and total image count in the legend.
+    """
+    per_satellite: dict[str, Any] = sensor_stats["per_satellite"]
+    satellites = sorted(per_satellite.keys(), key=lambda s: per_satellite[s]["num_images"], reverse=True)
+    all_years = sorted({year for stats in per_satellite.values() for year in stats["timings"]})
+
+    cmap = plt.get_cmap("tab10")
+    x_years = np.arange(len(all_years))
+    bottom = np.zeros(len(all_years))
+
+    fig, ax = plt.subplots(figsize=(11.5, 4.6))
+    for idx, sat in enumerate(satellites):
+        info = per_satellite[sat]
+        yearly_vals = np.array([info["timings"].get(y, 0) for y in all_years])
+        label = f"{sat} ({info['band']}, n={info['num_images']})"
+        ax.bar(
+            x_years,
+            yearly_vals,
+            bottom=bottom,
+            color=cmap(idx % 10),
+            label=label,
+            alpha=0.9,
+        )
+        bottom += yearly_vals
+
+    ax.set_title("Temporal Spread of Acquisitions by Satellite")
+    ax.set_xlabel("Year")
+    ax.set_ylabel("Number of Images")
+    ax.set_xticks(x_years)
+    ax.set_xticklabels(all_years, rotation=45, ha="right", fontsize=8.5)
+    ax.legend(title="Satellite (Radar Band, Count)", fontsize=8.5)
+    ax.grid(axis="y", linestyle="--", alpha=0.4)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+        return None
+    return fig

@@ -2,4 +2,7 @@ runtime:
   debug: true
 
 glacier_dataset:
-  tile_size: 512
+  tile_size: 256
+  padded_image_dim: 1024
+  mean: 0.4
+  std_dev: 1.5

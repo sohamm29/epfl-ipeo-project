@@ -14,6 +14,9 @@ class RuntimeConfig:
 @dataclass(frozen=True)
 class GlacierDatasetConfig:
     tile_size: int
+    padded_image_dim: int
+    mean: float
+    std_dev: float
 
 
 @dataclass(frozen=True)

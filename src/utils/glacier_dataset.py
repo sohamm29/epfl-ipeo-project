@@ -1,10 +1,11 @@
 import torch
 import torchvision.transforms as T
 from torch.utils.data import Dataset
-from utils.config import CONFIG, GlacierDatasetConfig
 
-mean = torch.tensor([0.504, 0.504, 0.503])
-std = torch.tensor([0.019, 0.018, 0.018])
+from src.config import CONFIG, GlacierDatasetConfig
+
+mean = ...  # torch.tensor([0.504, 0.504, 0.503])
+std = ...  # torch.tensor([0.019, 0.018, 0.018])
 
 normalize = T.Normalize(mean, std)
 std_inv = 1 / (std + 1e-7)
@@ -12,9 +13,9 @@ unnormalize = T.Normalize(-mean * std_inv, std_inv)
 
 
 class GlacierDataset(Dataset):
-    # mean and standard deviation of input B/W images
-    mean = torch.tensor([0.504, 0.504, 0.503])
-    std = torch.tensor([0.019, 0.018, 0.018])
+    """
+    Defines the Pytorch Dataset for the CaFFe Dataset by Gourmelon, N.
+    """
 
     def __init__(
         self,
@@ -33,11 +34,6 @@ class GlacierDataset(Dataset):
             self._transforms = transforms
         else:
             T.Compose([T.Resize((self._config.tile_size, self._config.tile_size)), T.ToTensor(), normalize])
-
-    def _compute_normalisation(self) -> None:
-        """
-        Given dataset, compute
-        """
 
     def __len__(self):
         """
