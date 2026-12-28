@@ -9,3 +9,11 @@ glacier_dataset:
   num_workers: 4
   mean: 0.278
   std_dev: 0.275
+
+training:
+  in_channels: 1
+  num_classes: 4
+  base_channels: 64
+  epochs: 20
+  learning_rate: 0.001
+  checkpoint_path: checkpoints/base_unet_best.pt

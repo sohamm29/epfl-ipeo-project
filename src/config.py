@@ -27,11 +27,24 @@ class GlacierDatasetConfig:
 
 
 @dataclass(frozen=True)
+class TrainingConfig:
+    """Base U-Net architecture and training loop hyperparameters."""
+
+    in_channels: int
+    num_classes: int
+    base_channels: int
+    epochs: int
+    learning_rate: float
+    checkpoint_path: str
+
+
+@dataclass(frozen=True)
 class AppConfig:
     """Top-level application configuration loaded from config.yaml."""
 
     runtime: RuntimeConfig
     glacier_dataset: GlacierDatasetConfig
+    training: TrainingConfig
 
     @classmethod
     def load(cls, path: Path = CONFIG_PATH) -> "AppConfig":
@@ -42,6 +55,7 @@ class AppConfig:
         return cls(
             runtime=RuntimeConfig(**raw["runtime"]),
             glacier_dataset=GlacierDatasetConfig(**raw["glacier_dataset"]),
+            training=TrainingConfig(**raw["training"]),
         )
 
 

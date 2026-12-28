@@ -6,10 +6,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import torch
 from ipywidgets import IntSlider, interact
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
 from PIL import Image
+
 from utils.data_types import GlacierClasses, RadarBand
 
 
@@ -392,3 +394,145 @@ def plot_satellite_temporal_spread(sensor_stats: dict[str, Any], show: bool = Tr
         plt.show()
         return None
     return fig
+
+
+def plot_training_history(history: dict[str, list[float]], show: bool = True) -> Figure | None:
+    """
+    Plot Training vs. Validation epoch loss (for hyperparameter tuning and elbow detection)
+    alongside Validation mIoU and Macro F1 progression.
+    """
+    epochs = np.arange(1, len(history["train_loss"]) + 1)
+    best_epoch = int(np.argmin(history["val_loss"])) + 1
+    best_val_loss = history["val_loss"][best_epoch - 1]
+
+    fig, axs = plt.subplots(1, 2, figsize=(13, 4.5))
+
+    # Left panel: training vs. validation loss curve
+    axs[0].plot(epochs, history["train_loss"], marker="o", linewidth=2, label="Train Loss")
+    axs[0].plot(epochs, history["val_loss"], marker="s", linewidth=2, label="Val Loss")
+    axs[0].axvline(
+        best_epoch,
+        color="crimson",
+        linestyle="--",
+        alpha=0.7,
+        label=f"Best Val (ep {best_epoch}: {best_val_loss:.4f})",
+    )
+    axs[0].set_title("Training vs. Validation Loss")
+    axs[0].set_xlabel("Epoch")
+    axs[0].set_ylabel("Weighted Cross-Entropy Loss")
+    axs[0].set_xticks(epochs)
+    axs[0].legend(fontsize=8.5)
+    axs[0].grid(linestyle="--", alpha=0.4)
+
+    # Right panel: validation mIoU & Macro F1
+    axs[1].plot(epochs, history["val_mean_iou"], marker="o", linewidth=2, color="steelblue", label="Val mIoU")
+    axs[1].plot(epochs, history["val_macro_f1"], marker="s", linewidth=2, color="seagreen", label="Val Macro F1")
+    axs[1].set_title("Validation Segmentation Metrics")
+    axs[1].set_xlabel("Epoch")
+    axs[1].set_ylabel("Score")
+    axs[1].set_xticks(epochs)
+    axs[1].set_ylim(0, 1.05)
+    axs[1].legend(fontsize=8.5)
+    axs[1].grid(linestyle="--", alpha=0.4)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_confusion_matrix(
+    cm: np.ndarray,
+    class_names: list[str],
+    normalize: bool = True,
+    show: bool = True,
+) -> Figure | None:
+    """
+    Plot a segmentation confusion matrix heatmap with per-cell percentages (row-normalized) or raw counts.
+    """
+    if normalize:
+        row_sums = cm.sum(axis=1, keepdims=True)
+        display_cm = np.divide(cm.astype(np.float64), row_sums, out=np.zeros_like(cm, dtype=np.float64), where=row_sums > 0)
+        title = "Segmentation Confusion Matrix (Row-Normalized)"
+        vmax = 1.0
+    else:
+        display_cm = cm
+        title = "Segmentation Confusion Matrix (Pixel Counts)"
+        vmax = float(cm.max()) if cm.size > 0 else 1.0
+
+    labels = [name.title() for name in class_names]
+    fig, ax = plt.subplots(figsize=(6.5, 5.5))
+    im = ax.imshow(display_cm, cmap="Blues", vmin=0, vmax=vmax)
+    fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+
+    threshold = vmax * 0.5
+    for i in range(cm.shape[0]):
+        for j in range(cm.shape[1]):
+            text = f"{display_cm[i, j] * 100:.1f}%" if normalize else f"{cm[i, j]:,}"
+            color = "white" if display_cm[i, j] > threshold else "black"
+            ax.text(j, i, text, ha="center", va="center", color=color, fontsize=9)
+
+    ticks = np.arange(len(labels))
+    ax.set_title(title)
+    ax.set_xlabel("Predicted Class")
+    ax.set_ylabel("Ground-Truth Class")
+    ax.set_xticks(ticks)
+    ax.set_xticklabels(labels)
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(labels)
+
+    fig.tight_layout()
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_predictions(
+    model: torch.nn.Module,
+    dataset: Any,
+    device: torch.device,
+    max_samples: int | None = 50,
+) -> None:
+    """
+    Interactive notebook visualizer comparing SAR input tiles, ground-truth zone masks,
+    and model segmentation predictions side by side.
+    """
+    num_samples = len(dataset) if max_samples is None else min(len(dataset), max_samples)
+    if num_samples == 0:
+        raise ValueError("Dataset is empty; nothing to visualize.")
+
+    model.eval()
+    cmap = GlacierClasses.get_cmap()
+    vmax = len(GlacierClasses) - 1
+
+    def show(idx: int) -> None:
+        image, mask = dataset[idx]
+        with torch.no_grad():
+            logits = model(image.unsqueeze(0).to(device))
+            pred = logits.argmax(dim=1).squeeze(0).cpu().numpy()
+
+        sar_np = image.squeeze(0).cpu().numpy()
+        gt_np = mask.cpu().numpy()
+        pixel_acc = float((pred == gt_np).mean())
+
+        fig, axs = plt.subplots(1, 3, figsize=(12, 4))
+        axs[0].imshow(sar_np, cmap="gray")
+        axs[0].set_title("SAR Input Tile")
+
+        axs[1].imshow(gt_np, cmap=cmap, vmin=0, vmax=vmax)
+        axs[1].set_title("Ground Truth")
+
+        axs[2].imshow(pred, cmap=cmap, vmin=0, vmax=vmax)
+        axs[2].set_title("Model Prediction")
+        axs[2].legend(handles=GlacierClasses.legend_handles(), loc="lower right", fontsize=8)
+
+        for ax in axs:
+            ax.axis("off")
+
+        fig.suptitle(f"Tile {idx} | Pixel Accuracy: {pixel_acc:.1%}", y=0.04)
+        fig.tight_layout()
+        plt.show()
+
+    interact(show, idx=IntSlider(min=0, max=num_samples - 1, description="Tile"))
