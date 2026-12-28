@@ -9,7 +9,6 @@ from loguru import logger
 from torch.optim import Optimizer
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
-
 from utils.metrics import SegmentationMetrics
 
 
