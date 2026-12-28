@@ -7,7 +7,7 @@ glacier_dataset:
   val_split: 0.1
   seed: 42
   batch_size: 16
-  num_workers: 4
+  num_workers: 0
   mean: 0.278
   std_dev: 0.275
 
