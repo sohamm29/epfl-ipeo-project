@@ -1,5 +1,6 @@
 """Minimal plain-PyTorch training and evaluation loops for semantic segmentation."""
 
+import time
 from pathlib import Path
 from typing import Any
 
@@ -65,25 +66,37 @@ def train_model(
     checkpoint_path: str | Path | None = None,
 ) -> dict[str, list[float]]:
     """
-    Run a plain PyTorch train/validation loop with tqdm progress bars and best-checkpoint saving.
+    Run a plain PyTorch train/validation loop with tqdm progress bars, observability logging,
+    and best-checkpoint saving.
 
     Returns a history dictionary containing per-epoch ``train_loss``, ``val_loss``,
-    ``val_mean_iou``, and ``val_macro_f1``.
+    ``val_mean_iou``, ``val_macro_f1``, and ``epoch_time_s``.
     """
     model.to(device)
     ckpt_path = Path(checkpoint_path) if checkpoint_path is not None else None
     if ckpt_path is not None:
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
 
+    use_cuda = device.type == "cuda"
+    if use_cuda:
+        torch.cuda.reset_peak_memory_stats(device)
+        torch.cuda.synchronize(device)
+
     history: dict[str, list[float]] = {
         "train_loss": [],
         "val_loss": [],
         "val_mean_iou": [],
         "val_macro_f1": [],
+        "epoch_time_s": [],
     }
     best_val_loss = float("inf")
+    best_epoch = 0
+    total_tiles_trained = 0
+    total_train_time_s = 0.0
+    run_start = time.perf_counter()
 
     for epoch in range(1, epochs + 1):
+        epoch_start = time.perf_counter()
         model.train()
         total_train_loss = 0.0
         total_train_samples = 0
@@ -104,6 +117,13 @@ def train_model(
             total_train_samples += batch_size
             train_bar.set_postfix(loss=f"{loss.item():.4f}")
 
+        if use_cuda:
+            torch.cuda.synchronize(device)
+        train_elapsed = time.perf_counter() - epoch_start
+        train_throughput = total_train_samples / max(train_elapsed, 1e-9)
+        total_tiles_trained += total_train_samples
+        total_train_time_s += train_elapsed
+
         train_loss = total_train_loss / max(total_train_samples, 1)
         val_loss, val_metrics = evaluate(
             model=model,
@@ -115,15 +135,20 @@ def train_model(
             ignore_index=ignore_index,
             desc=f"Epoch {epoch}/{epochs} [Val]",
         )
+        if use_cuda:
+            torch.cuda.synchronize(device)
+        epoch_time_s = time.perf_counter() - epoch_start
 
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
         history["val_mean_iou"].append(val_metrics["mean_iou"])
         history["val_macro_f1"].append(val_metrics["macro_f1"])
+        history["epoch_time_s"].append(epoch_time_s)
 
         saved_tag = ""
         if val_loss < best_val_loss:
             best_val_loss = val_loss
+            best_epoch = epoch
             if ckpt_path is not None:
                 torch.save(model.state_dict(), ckpt_path)
                 saved_tag = f" | saved best -> {ckpt_path.name}"
@@ -131,7 +156,17 @@ def train_model(
         logger.info(
             f"Epoch {epoch:02d}/{epochs:02d} | "
             f"train_loss={train_loss:.4f} | val_loss={val_loss:.4f} | "
-            f"val_mIoU={val_metrics['mean_iou']:.4f} | val_F1={val_metrics['macro_f1']:.4f}{saved_tag}"
+            f"val_mIoU={val_metrics['mean_iou']:.4f} | val_F1={val_metrics['macro_f1']:.4f} | "
+            f"time={epoch_time_s:.1f}s ({train_throughput:.1f} tiles/s){saved_tag}"
         )
+
+    total_time_s = time.perf_counter() - run_start
+    avg_throughput = total_tiles_trained / max(total_train_time_s, 1e-9)
+    vram_summary = f" | peak_vram={torch.cuda.max_memory_allocated(device) / 1024**3:.2f} GB" if use_cuda else ""
+    logger.info(
+        f"Training complete | total_time={total_time_s:.1f}s | "
+        f"avg_throughput={avg_throughput:.1f} tiles/s | "
+        f"best_epoch={best_epoch}/{epochs} (val_loss={best_val_loss:.4f}){vram_summary}"
+    )
 
     return history

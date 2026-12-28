@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 # Runtime dependencies for your application go here.
 dependencies = [
+    "codecarbon>=3.3.3",
+    "gdown>=7.0.1",
     "loguru>=0.8.0",
     "numpy>=2.5.3",
     "pyyaml>=6.0.3",

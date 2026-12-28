@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import gdown
 import numpy as np
 from loguru import logger
 from PIL import Image
@@ -52,19 +53,27 @@ def _list_dataset_files(dir_path: Path) -> list[Path]:
     return files
 
 
-def load_dataset_zip(zip_file_path: Path, output_dir_path: Path) -> None:
+def load_dataset_zip(zip_file_path: Path, output_dir_path: Path, gdrive_id: str | None = None) -> None:
     """
-    Load and extract dataset zip from 'zip_file_path' and outputs to 'output_dir_path'.
-    Raises an exception if 'zip_file_path' could not be found.
+    Extract the dataset zip at ``zip_file_path`` into ``output_dir_path``.
+
+    If ``output_dir_path`` already exists and is non-empty, extraction is skipped.
+    If ``zip_file_path`` is missing and ``gdrive_id`` is provided, downloads it via ``gdown``.
+    Raises ``FileNotFoundError`` if the zip is still unavailable.
     """
+    if output_dir_path.exists() and any(output_dir_path.iterdir()):
+        logger.info(f"Folder '{output_dir_path}' already exists and is non-empty.")
+        return
+
+    if not zip_file_path.exists() and gdrive_id is not None:
+        logger.info(f"Dataset zip not found at '{zip_file_path}'. Downloading from Google Drive (id={gdrive_id})...")
+        zip_file_path.parent.mkdir(parents=True, exist_ok=True)
+        gdown.download(id=gdrive_id, output=str(zip_file_path), quiet=False)
+
     if not zip_file_path.exists():
         raise FileNotFoundError(
             f"Could not find dataset 'data.zip' at {zip_file_path}. Please make sure it is downloaded and correctly placed."
         )
-
-    if output_dir_path.exists() and any(output_dir_path.iterdir()):
-        logger.info(f"Folder '{output_dir_path}' already exists and is non-empty.")
-        return
 
     with zipfile.ZipFile(zip_file_path, "r") as zip_ref:
         zip_ref.extractall(path=output_dir_path)
