@@ -11,6 +11,7 @@ class RuntimeConfig:
     """Runtime execution flags."""
 
     debug: bool
+    country_iso_code: str
 
 
 @dataclass(frozen=True)

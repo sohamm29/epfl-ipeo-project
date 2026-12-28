@@ -1,5 +1,6 @@
 runtime:
   debug: true
+  country_iso_code: CHE
 
 glacier_dataset:
   tile_size: 256
