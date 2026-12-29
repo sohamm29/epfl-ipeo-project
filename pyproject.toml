@@ -6,6 +6,8 @@ readme = "README.md"
 requires-python = ">=3.12"
 # Runtime dependencies for your application go here.
 dependencies = [
+    "codecarbon>=3.3.3",
+    "gdown>=7.0.1",
     "loguru>=0.8.0",
     "numpy>=2.5.3",
     "pyyaml>=6.0.3",
@@ -13,6 +15,7 @@ dependencies = [
     "scikit-learn>=1.9.1",
     "torch>=2.15.0",
     "torchvision>=0.29.2",
+    "tqdm>=4.70.2",
 ]
 
 [dependency-groups]
@@ -26,7 +29,7 @@ dev = [
 ]
 
 [tool.ruff]
-line-length = 110
+line-length = 130
 target-version = "py312"
 
 [tool.ruff.lint]

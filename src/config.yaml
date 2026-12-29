@@ -1,0 +1,20 @@
+runtime:
+  debug: true
+  country_iso_code: CHE
+
+glacier_dataset:
+  tile_size: 256
+  val_split: 0.1
+  seed: 42
+  batch_size: 16
+  num_workers: 0
+  mean: 0.278
+  std_dev: 0.275
+
+training:
+  in_channels: 1
+  num_classes: 4
+  base_channels: 64
+  epochs: 20
+  learning_rate: 0.001
+  checkpoint_path: checkpoints/base_unet_best.pt
