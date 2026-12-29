@@ -5,28 +5,28 @@ import torch.nn as nn
 
 
 class DoubleConv(nn.Module):
-    """Two consecutive 3x3 Conv -> BatchNorm -> ReLU blocks preserving spatial dimensions."""
+    """Two consecutive 3x3 Conv -> GroupNorm -> LeakyReLU blocks preserving spatial dimensions."""
 
     def __init__(self, in_channels: int, out_channels: int) -> None:
         """Initialize the double convolution block."""
         super().__init__()
         self.block = nn.Sequential(
             nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            nn.GroupNorm(8, out_channels),
             nn.LeakyReLU(inplace=True),
             nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False),
-            nn.BatchNorm2d(out_channels),
+            nn.GroupNorm(8, out_channels),
             nn.LeakyReLU(inplace=True),
         )
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Apply two 3x3 convolutions with BatchNorm and ReLU."""
+        """Apply two 3x3 convolutions with GroupNorm and LeakyReLU."""
         return self.block(x)
 
 
 class BaseUNet(nn.Module):
     """
-    Classic 4-stage U-Net (Ronneberger et al., 2015) with padded convolutions and BatchNorm.
+    Classic 4-stage U-Net (Ronneberger et al., 2015) with padded convolutions and GroupNorm.
 
     Maps SAR tiles of shape ``(B, in_channels, H, W)`` to raw per-class logits of shape
     ``(B, num_classes, H, W)`` when ``H`` and ``W`` are divisible by 16.

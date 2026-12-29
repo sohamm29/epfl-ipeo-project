@@ -1,4 +1,4 @@
-"""Segmentation metrics accumulator (Confusion Matrix, IoU, and F1)."""
+"""Segmentation metrics accumulator (Confusion Matrix, Overall Accuracy, Precision, IoU, and F1)."""
 
 from typing import Any
 
@@ -11,7 +11,8 @@ class SegmentationMetrics:
     Streaming confusion-matrix accumulator for semantic segmentation maps.
 
     Accumulates exact pixel counts in O(num_classes^2) memory across batches and derives
-    the confusion matrix, per-class and mean IoU, and per-class and macro F1 score.
+    the confusion matrix, overall accuracy, per-class and macro precision, per-class and
+    mean IoU, and per-class and macro F1 score.
     """
 
     def __init__(
@@ -55,11 +56,17 @@ class SegmentationMetrics:
             self._cm += batch_cm.cpu()
 
     def compute(self) -> dict[str, Any]:
-        """Compute confusion matrix, per-class/mean IoU, and per-class/macro F1 from accumulated counts."""
+        """Compute confusion matrix, overall accuracy, per-class/macro precision, per-class/mean IoU, and per-class/macro F1."""
         cm = self._cm.numpy()
         tp = np.diag(cm).astype(np.float64)
         fp = cm.sum(axis=0).astype(np.float64) - tp
         fn = cm.sum(axis=1).astype(np.float64) - tp
+
+        total_pixels = float(cm.sum())
+        overall_accuracy = float(tp.sum() / total_pixels) if total_pixels > 0 else 0.0
+
+        prec_denom = tp + fp
+        precision = np.divide(tp, prec_denom, out=np.zeros_like(tp), where=prec_denom > 0)
 
         iou_denom = tp + fp + fn
         iou = np.divide(tp, iou_denom, out=np.zeros_like(tp), where=iou_denom > 0)
@@ -73,6 +80,9 @@ class SegmentationMetrics:
 
         return {
             "confusion_matrix": cm,
+            "overall_accuracy": overall_accuracy,
+            "precision_per_class": {name: float(score) for name, score in zip(self.class_names, precision, strict=True)},
+            "macro_precision": float(precision[active].mean()) if active.any() else 0.0,
             "iou_per_class": {name: float(score) for name, score in zip(self.class_names, iou, strict=True)},
             "mean_iou": float(iou[active].mean()) if active.any() else 0.0,
             "f1_per_class": {name: float(score) for name, score in zip(self.class_names, f1, strict=True)},

@@ -8,6 +8,7 @@ import torch
 import torch.nn as nn
 from loguru import logger
 from torch.optim import Optimizer
+from torch.optim.lr_scheduler import LRScheduler
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 from utils.metrics import SegmentationMetrics
@@ -58,6 +59,7 @@ def train_model(
     val_loader: DataLoader[Any],
     criterion: nn.Module,
     optimizer: Optimizer,
+    scheduler: LRScheduler,
     device: torch.device,
     epochs: int,
     num_classes: int,
@@ -71,7 +73,8 @@ def train_model(
     best-checkpoint saving, and atomic per-epoch latest-checkpoint saving with crash resume.
 
     Returns a history dictionary containing per-epoch ``train_loss``, ``val_loss``,
-    ``val_mean_iou``, ``val_macro_f1``, and ``epoch_time_s``.
+    ``val_mean_iou``, ``val_macro_f1``, ``val_overall_accuracy``, ``val_macro_precision``,
+    ``lr``, and ``epoch_time_s``.
     """
     model.to(device)
     ckpt_path = Path(checkpoint_path) if checkpoint_path is not None else None
@@ -85,6 +88,9 @@ def train_model(
         "val_loss": [],
         "val_mean_iou": [],
         "val_macro_f1": [],
+        "val_overall_accuracy": [],
+        "val_macro_precision": [],
+        "lr": [],
         "epoch_time_s": [],
     }
     best_val_loss = float("inf")
@@ -95,6 +101,8 @@ def train_model(
         state = torch.load(latest_path, map_location=device, weights_only=True)
         model.load_state_dict(state["model_state_dict"])
         optimizer.load_state_dict(state["optimizer_state_dict"])
+        if "scheduler_state_dict" in state:
+            scheduler.load_state_dict(state["scheduler_state_dict"])
         best_val_loss = float(state["best_val_loss"])
         best_epoch = int(state["best_epoch"])
         history = state["history"]
@@ -119,6 +127,7 @@ def train_model(
 
     for epoch in range(start_epoch, epochs + 1):
         epoch_start = time.perf_counter()
+        current_lr = optimizer.param_groups[0]["lr"]
         model.train()
         total_train_loss = 0.0
         total_train_samples = 0
@@ -157,6 +166,7 @@ def train_model(
             ignore_index=ignore_index,
             desc=f"Epoch {epoch}/{epochs} [Val]",
         )
+        scheduler.step()
         if use_cuda:
             torch.cuda.synchronize(device)
         epoch_time_s = time.perf_counter() - epoch_start
@@ -165,6 +175,9 @@ def train_model(
         history["val_loss"].append(val_loss)
         history["val_mean_iou"].append(val_metrics["mean_iou"])
         history["val_macro_f1"].append(val_metrics["macro_f1"])
+        history["val_overall_accuracy"].append(val_metrics["overall_accuracy"])
+        history["val_macro_precision"].append(val_metrics["macro_precision"])
+        history["lr"].append(current_lr)
         history["epoch_time_s"].append(epoch_time_s)
 
         saved_tag = ""
@@ -184,6 +197,7 @@ def train_model(
                     "epoch": epoch,
                     "model_state_dict": model.state_dict(),
                     "optimizer_state_dict": optimizer.state_dict(),
+                    "scheduler_state_dict": scheduler.state_dict(),
                     "best_val_loss": best_val_loss,
                     "best_epoch": best_epoch,
                     "history": history,
@@ -194,9 +208,10 @@ def train_model(
             saved_tag += f" | saved latest -> {latest_path.name}"
 
         logger.info(
-            f"Epoch {epoch:02d}/{epochs:02d} | "
+            f"Epoch {epoch:02d}/{epochs:02d} | lr={current_lr:.2e} | "
             f"train_loss={train_loss:.4f} | val_loss={val_loss:.4f} | "
             f"val_mIoU={val_metrics['mean_iou']:.4f} | val_F1={val_metrics['macro_f1']:.4f} | "
+            f"val_OA={val_metrics['overall_accuracy']:.4f} | val_Prec={val_metrics['macro_precision']:.4f} | "
             f"time={epoch_time_s:.1f}s ({train_throughput:.1f} tiles/s){saved_tag}"
         )
 

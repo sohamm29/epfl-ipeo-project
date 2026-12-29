@@ -36,6 +36,7 @@ class TrainingConfig:
     base_channels: int
     epochs: int
     learning_rate: float
+    min_learning_rate: float
     checkpoint_base_path: str
     checkpoint_fine_tuned_path: str
 

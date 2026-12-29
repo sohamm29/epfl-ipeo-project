@@ -398,7 +398,7 @@ def plot_satellite_temporal_spread(sensor_stats: dict[str, Any], show: bool = Tr
 def plot_training_history(history: dict[str, list[float]], show: bool = True) -> Figure | None:
     """
     Plot Training vs. Validation epoch loss (for hyperparameter tuning and elbow detection)
-    alongside Validation mIoU and Macro F1 progression.
+    alongside Validation mIoU, Macro F1, Overall Accuracy, and Macro Precision progression.
     """
     epochs = np.arange(1, len(history["train_loss"]) + 1)
     best_epoch = int(np.argmin(history["val_loss"])) + 1
@@ -423,9 +423,13 @@ def plot_training_history(history: dict[str, list[float]], show: bool = True) ->
     axs[0].legend(fontsize=8.5)
     axs[0].grid(linestyle="--", alpha=0.4)
 
-    # Right panel: validation mIoU & Macro F1
+    # Right panel: validation segmentation metrics
     axs[1].plot(epochs, history["val_mean_iou"], marker="o", linewidth=2, color="steelblue", label="Val mIoU")
     axs[1].plot(epochs, history["val_macro_f1"], marker="s", linewidth=2, color="seagreen", label="Val Macro F1")
+    if "val_overall_accuracy" in history:
+        axs[1].plot(epochs, history["val_overall_accuracy"], marker="^", linewidth=2, color="darkorange", label="Val OA")
+    if "val_macro_precision" in history:
+        axs[1].plot(epochs, history["val_macro_precision"], marker="d", linewidth=2, color="mediumpurple", label="Val Macro Prec")
     axs[1].set_title("Validation Segmentation Metrics")
     axs[1].set_xlabel("Epoch")
     axs[1].set_ylabel("Score")

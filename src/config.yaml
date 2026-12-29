@@ -17,5 +17,6 @@ training:
   base_channels: 64
   epochs: 20
   learning_rate: 0.001
+  min_learning_rate: 0.00001
   checkpoint_base_path: checkpoints/base_unet_best.pt
   checkpoint_fine_tuned_path: checkpoints/fine_tuned_unet_best.pt
