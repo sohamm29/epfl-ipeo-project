@@ -8,7 +8,7 @@ import torch
 import torch.nn as nn
 from loguru import logger
 from torch.optim import Optimizer
-from torch.optim.lr_scheduler import LRScheduler
+from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
 from utils.metrics import SegmentationMetrics
@@ -166,7 +166,10 @@ def train_model(
             ignore_index=ignore_index,
             desc=f"Epoch {epoch}/{epochs} [Val]",
         )
-        scheduler.step()
+        if isinstance(scheduler, ReduceLROnPlateau):
+            scheduler.step(val_loss)
+        else:
+            scheduler.step()
         if use_cuda:
             torch.cuda.synchronize(device)
         epoch_time_s = time.perf_counter() - epoch_start

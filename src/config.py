@@ -37,6 +37,8 @@ class TrainingConfig:
     epochs: int
     learning_rate: float
     min_learning_rate: float
+    lr_factor: float
+    lr_patience: int
     checkpoint_base_path: str
     checkpoint_fine_tuned_path: str
 
