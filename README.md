@@ -24,6 +24,8 @@ epfl-ipeo-project/
 ├── .python-version                     # specifies project python version
 ├── pyproject.toml                      # Project dependencies & config
 ├── README.md                           # This file
+├── CONTRIBUTING.md                     # How to open a PR to merge into main
+├── COST.md                             # Emissions tracking for our ML runs
 └──  uv.lock                            # UV package manager lock file
 ```
 

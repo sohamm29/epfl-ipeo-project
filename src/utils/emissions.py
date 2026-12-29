@@ -1,95 +1,55 @@
 """Helpers for logging training compute and CO2eq emissions to COST.md."""
 
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-COST_HEADER = (
-    "# Training Compute & Carbon Cost Log\n\n"
-    "Automatically updated at the end of `src/report.ipynb`.\n\n"
-    "| Timestamp | Epochs | Hardware | Duration (s) | Energy (kWh) | CO2eq (kg) |\n"
-    "| --- | --- | --- | --- | --- | --- |\n"
-)
+from loguru import logger
+
+DEFAULT_COST_PATH = Path(__file__).resolve().parents[2] / "COST.md"
 
 
-def log_training_cost(
-    cost_path: str | Path,
+def log_emissions(
     tracker: Any,
     history: dict[str, list[float]],
-    run_timestamp: str | None = None,
-) -> dict[str, int | float]:
-    """
-    Append one training run's compute and CO2eq cost to ``COST.md``, update the
-    ``**Total**`` summary row, and return cumulative totals across all logged runs.
-    """
+    run_timestamp: str,
+    cost_path: str | Path = DEFAULT_COST_PATH,
+) -> None:
+    """Log one run's compute/CO2eq summary and update ``COST.md``."""
     path = Path(cost_path)
-    timestamp = run_timestamp or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    emissions_data = getattr(tracker, "final_emissions_data", None)
+    data = tracker.final_emissions_data
+    model = data.project_name
+    epochs = len(history["epoch_time_s"])
+    duration_s = sum(history["epoch_time_s"])
+    hardware = data.gpu_model or data.cpu_model
 
-    epoch_times = history.get("epoch_time_s", [])
-    epochs = len(epoch_times)
-    duration_s = sum(epoch_times) if epoch_times else float(getattr(emissions_data, "duration", 0.0) or 0.0)
+    logger.info(f"Compute Summary ({model}) | hardware={hardware} | region={data.country_name}")
 
-    if emissions_data is None:
-        hardware = "N/A"
-        energy_str = "N/A"
-        co2_str = "N/A"
-    else:
-        hardware = str(emissions_data.gpu_model or emissions_data.cpu_model or "Unknown").replace("|", "/")
-        energy_str = f"{emissions_data.energy_consumed:.4f}"
-        co2_str = f"{emissions_data.emissions:.4f}"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    header, data_rows = lines[:6], lines[6:-1]
 
-    new_row = f"| {timestamp} | {epochs} | {hardware} | {duration_s:.1f} | {energy_str} | {co2_str} |"
-
-    data_rows: list[str] = []
-    if path.exists():
-        for raw_line in path.read_text(encoding="utf-8").splitlines():
-            line = raw_line.strip()
-            if not line.startswith("|"):
-                continue
-            if line.startswith("| Timestamp |") or line.startswith("| ---") or line.startswith("| **Total"):
-                continue
-            data_rows.append(line)
-
-    existing_timestamps = {row.strip("|").split("|")[0].strip() for row in data_rows}
-    if timestamp not in existing_timestamps:
+    new_row = (
+        f"| {run_timestamp} | {model} | {epochs} | {hardware} | "
+        f"{duration_s:.1f} | {data.energy_consumed:.4f} | {data.emissions:.4f} |"
+    )
+    # checks if accidental duplicate run triggered, do not log
+    if run_timestamp not in {row.split("|")[1].strip() for row in data_rows}:
         data_rows.append(new_row)
 
-    total_epochs = 0
-    total_duration_s = 0.0
-    total_energy_kwh = 0.0
-    total_co2_kg = 0.0
-    for row in data_rows:
-        cells = [cell.strip() for cell in row.strip("|").split("|")]
-        if len(cells) < 6:
-            continue
-        for idx, target in ((1, "epochs"), (3, "duration"), (4, "energy"), (5, "co2")):
-            try:
-                val = float(cells[idx])
-            except ValueError:
-                continue
-            if target == "epochs":
-                total_epochs += int(val)
-            elif target == "duration":
-                total_duration_s += val
-            elif target == "energy":
-                total_energy_kwh += val
-            elif target == "co2":
-                total_co2_kg += val
+    rows = [[cell.strip() for cell in row.strip("|").split("|")] for row in data_rows]
+    total_epochs = sum(int(r[2]) for r in rows if r[2] != "N/A")
+    total_duration_s = sum(float(r[4]) for r in rows if r[4] != "N/A")
+    total_energy_kwh = sum(float(r[5]) for r in rows if r[5] != "N/A")
+    total_co2_kg = sum(float(r[6]) for r in rows if r[6] != "N/A")
 
-    runs = len(data_rows)
+    runs = len(rows)
     total_row = (
-        f"| **Total ({runs} run(s))** | **{total_epochs}** | — | "
+        f"| **Total ({runs} run(s))** | — | **{total_epochs}** | — | "
         f"**{total_duration_s:.1f}** | **{total_energy_kwh:.4f}** | **{total_co2_kg:.4f}** |"
     )
+    path.write_text("\n".join([*header, *data_rows, total_row]) + "\n", encoding="utf-8")
 
-    lines = [COST_HEADER.rstrip("\n"), *data_rows, total_row]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    return {
-        "runs": runs,
-        "epochs": total_epochs,
-        "duration_s": total_duration_s,
-        "energy_kwh": total_energy_kwh,
-        "co2_kg": total_co2_kg,
-    }
+    logger.info(
+        f"Cumulative Cost ({path.name}) | runs={runs} | epochs={total_epochs} | "
+        f"Duration={total_duration_s:.1f}s | Energy={total_energy_kwh:.4f} kWh | "
+        f"CO2eq={total_co2_kg:.4f} kg"
+    )
