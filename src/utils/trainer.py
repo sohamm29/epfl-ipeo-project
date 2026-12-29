@@ -64,23 +64,21 @@ def train_model(
     class_names: list[str] | None = None,
     ignore_index: int | None = None,
     checkpoint_path: str | Path | None = None,
+    resume: bool = True,
 ) -> dict[str, list[float]]:
     """
     Run a plain PyTorch train/validation loop with tqdm progress bars, observability logging,
-    and best-checkpoint saving.
+    best-checkpoint saving, and atomic per-epoch latest-checkpoint saving with crash resume.
 
     Returns a history dictionary containing per-epoch ``train_loss``, ``val_loss``,
     ``val_mean_iou``, ``val_macro_f1``, and ``epoch_time_s``.
     """
     model.to(device)
     ckpt_path = Path(checkpoint_path) if checkpoint_path is not None else None
+    latest_path: Path | None = None
     if ckpt_path is not None:
         ckpt_path.parent.mkdir(parents=True, exist_ok=True)
-
-    use_cuda = device.type == "cuda"
-    if use_cuda:
-        torch.cuda.reset_peak_memory_stats(device)
-        torch.cuda.synchronize(device)
+        latest_path = ckpt_path.with_name(f"{ckpt_path.stem.removesuffix('_best')}_latest{ckpt_path.suffix}")
 
     history: dict[str, list[float]] = {
         "train_loss": [],
@@ -91,11 +89,35 @@ def train_model(
     }
     best_val_loss = float("inf")
     best_epoch = 0
+    start_epoch = 1
+
+    if resume and latest_path is not None and latest_path.exists():
+        state = torch.load(latest_path, map_location=device, weights_only=True)
+        model.load_state_dict(state["model_state_dict"])
+        optimizer.load_state_dict(state["optimizer_state_dict"])
+        best_val_loss = float(state["best_val_loss"])
+        best_epoch = int(state["best_epoch"])
+        history = state["history"]
+        start_epoch = int(state["epoch"]) + 1
+        logger.info(
+            f"Resumed from {latest_path.name} "
+            f"(completed epoch {state['epoch']}/{epochs}, "
+            f"best_epoch={best_epoch}, best_val_loss={best_val_loss:.4f})"
+        )
+        if start_epoch > epochs:
+            logger.info(f"Training already reached target epochs ({state['epoch']}/{epochs}); skipping.")
+            return history
+
+    use_cuda = device.type == "cuda"
+    if use_cuda:
+        torch.cuda.reset_peak_memory_stats(device)
+        torch.cuda.synchronize(device)
+
     total_tiles_trained = 0
     total_train_time_s = 0.0
     run_start = time.perf_counter()
 
-    for epoch in range(1, epochs + 1):
+    for epoch in range(start_epoch, epochs + 1):
         epoch_start = time.perf_counter()
         model.train()
         total_train_loss = 0.0
@@ -150,8 +172,26 @@ def train_model(
             best_val_loss = val_loss
             best_epoch = epoch
             if ckpt_path is not None:
-                torch.save(model.state_dict(), ckpt_path)
+                best_tmp = ckpt_path.with_name(f"{ckpt_path.name}.tmp")
+                torch.save(model.state_dict(), best_tmp)
+                best_tmp.replace(ckpt_path)
                 saved_tag = f" | saved best -> {ckpt_path.name}"
+
+        if latest_path is not None:
+            latest_tmp = latest_path.with_name(f"{latest_path.name}.tmp")
+            torch.save(
+                {
+                    "epoch": epoch,
+                    "model_state_dict": model.state_dict(),
+                    "optimizer_state_dict": optimizer.state_dict(),
+                    "best_val_loss": best_val_loss,
+                    "best_epoch": best_epoch,
+                    "history": history,
+                },
+                latest_tmp,
+            )
+            latest_tmp.replace(latest_path)
+            saved_tag += f" | saved latest -> {latest_path.name}"
 
         logger.info(
             f"Epoch {epoch:02d}/{epochs:02d} | "
