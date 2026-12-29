@@ -535,3 +535,47 @@ def plot_predictions(
         plt.show()
 
     interact(show, idx=IntSlider(min=0, max=num_samples - 1, description="Tile"))
+
+
+def plot_augmented_tiles(
+    original_dataset: Any,
+    augmented_dataset: Any,
+    tile_ids: list[int],
+    seed: int | None = None,
+    show: bool = True,
+) -> Figure | None:
+    """
+    Plot original tiles and masks beside their randomly flipped versions, one tile per row.
+
+    Both datasets must return the same ``(image, mask)`` tile at each index, with and without flips.
+    A ``seed`` makes the drawn flips reproducible without affecting the global random state.
+    """
+    flips = {"not flipped": [], "flipped left-right": [2], "flipped up-down": [1], "flipped both ways": [1, 2]}
+    image_style = {"cmap": "gray"}
+    mask_style = {"cmap": GlacierClasses.get_cmap(), "vmin": 0, "vmax": len(GlacierClasses) - 1}
+
+    with torch.random.fork_rng(devices=[]):
+        if seed is not None:
+            torch.manual_seed(seed)
+        pairs = [(original_dataset[i], augmented_dataset[i]) for i in tile_ids]
+
+    fig, axs = plt.subplots(len(tile_ids), 4, figsize=(12, 3 * len(tile_ids)), squeeze=False)
+    for row, ((image, mask), (aug_image, aug_mask)) in zip(axs, pairs, strict=True):
+        flip = next((name for name, dims in flips.items() if torch.equal(torch.flip(image, dims), aug_image)), "augmented")
+        panels = [
+            (image.squeeze(0), image_style, "Original image"),
+            (mask, mask_style, "Original mask"),
+            (aug_image.squeeze(0), image_style, f"Image, {flip}"),
+            (aug_mask, mask_style, "Its mask"),
+        ]
+        for ax, (tile, style, title) in zip(row, panels, strict=True):
+            ax.imshow(tile, **style)
+            ax.set_title(title)
+            ax.axis("off")
+
+    fig.legend(handles=GlacierClasses.legend_handles(), loc="lower center", ncol=len(GlacierClasses))
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    if show:
+        plt.show()
+        return None
+    return fig
