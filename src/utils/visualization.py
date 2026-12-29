@@ -10,6 +10,7 @@ import torch
 from ipywidgets import IntSlider, interact
 from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
+from matplotlib.ticker import MaxNLocator
 from PIL import Image
 from utils.data_types import GlacierClasses, RadarBand
 
@@ -575,6 +576,41 @@ def plot_augmented_tiles(
 
     fig.legend(handles=GlacierClasses.legend_handles(), loc="lower center", ncol=len(GlacierClasses))
     fig.tight_layout(rect=(0, 0.03, 1, 1))
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_learning_rate_search(histories: dict[float, dict[str, list[float]]], show: bool = True) -> Figure | None:
+    """
+    Plot training vs. validation loss for each learning rate, one panel per run on a shared loss axis.
+
+    ``histories`` maps each learning rate to the history returned by ``train_model``. Each panel marks the
+    epoch with the lowest validation loss, and the run with the lowest one overall is labelled as selected.
+    """
+    best_lr = min(histories, key=lambda lr: min(histories[lr]["val_loss"]))
+    fig, axs = plt.subplots(1, len(histories), figsize=(4.5 * len(histories), 4.5), sharey=True, squeeze=False)
+
+    for ax, (lr, history) in zip(axs[0], histories.items(), strict=True):
+        epochs = np.arange(1, len(history["train_loss"]) + 1)
+        best_idx = int(np.argmin(history["val_loss"]))
+        best_val_loss = history["val_loss"][best_idx]
+
+        ax.plot(epochs, history["train_loss"], linewidth=2, label="Train Loss")
+        ax.plot(epochs, history["val_loss"], linewidth=2, linestyle="--", label="Val Loss")
+        ax.scatter(best_idx + 1, best_val_loss, s=60, color="crimson", edgecolor="white", zorder=3, label="Lowest Val Loss")
+
+        selected = " (selected)" if lr == best_lr else ""
+        ax.set_title(f"Learning rate {lr:g}{selected}\nlowest val loss {best_val_loss:.4f} at epoch {best_idx + 1}", fontsize=11)
+        ax.set_xlabel("Epoch")
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        ax.grid(linestyle="--", alpha=0.4)
+
+    axs[0, 0].set_ylabel("Weighted Cross-Entropy Loss")
+    handles, labels = axs[0, 0].get_legend_handles_labels()
+    fig.legend(handles, labels, loc="lower center", ncol=len(labels))
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
     if show:
         plt.show()
         return None
