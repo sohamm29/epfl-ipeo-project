@@ -8,12 +8,12 @@ from typing import Any
 import numpy as np
 import torch
 import torchvision.transforms.v2 as T
-from config import CONFIG, GlacierDatasetConfig
 from loguru import logger
 from PIL import Image
-from sklearn.model_selection import train_test_split
 from torch.utils.data import Dataset
 from torchvision import tv_tensors
+
+from config import CONFIG, GlacierDatasetConfig
 from utils.data_types import GlacierClasses
 
 default_train_transforms = T.Compose(
@@ -51,12 +51,12 @@ class GlacierDataset(Dataset):
         transforms: Callable[..., Any] | None = None,
     ) -> None:
         """
-        Resolve image/mask pairs, perform scene-level train/val splitting, and index tiles.
+        Resolve image/mask pairs, perform leave-one-glacier-out train/val splitting, and index tiles.
 
         Args:
             data_root: Path to folder containing ``sar_images/`` and ``zones/``.
             split: Dataset split (``"train"``, ``"val"``, or ``"test"``).
-            config: ``GlacierDatasetConfig`` specifying tile size, split ratio, seed, and normalization.
+            config: ``GlacierDatasetConfig`` specifying tile size, held-out val glacier, seed, and normalization.
             transforms: Optional joint ``torchvision.transforms.v2`` transform taking ``(image, mask)``.
         """
         if split not in ("train", "val", "test"):
@@ -85,16 +85,17 @@ class GlacierDataset(Dataset):
                 raise FileNotFoundError(f"Missing zone mask '{mask_path}' for '{sar_path}'.")
             pairs.append((sar_path, mask_path))
 
-        # Split at the scene level before tiling so tiles from the same scene never leak across train and val.
+        # Leave-one-glacier-out split so validation measures generalization to an unseen glacier.
         if split in ("train", "val"):
-            glaciers = [sar_path.stem.split("_")[0] for sar_path, _ in pairs]
-            train_pairs, val_pairs = train_test_split(
-                pairs,
-                test_size=config.val_split,
-                random_state=config.seed,
-                stratify=glaciers,  # use glacier names as stratification index
-            )
-            self._file_pairs = list(train_pairs if split == "train" else val_pairs)
+            available_glaciers = sorted({sar_path.stem.split("_")[0] for sar_path, _ in pairs})
+            if config.val_glacier not in available_glaciers:
+                raise ValueError(
+                    f"val_glacier='{config.val_glacier}' not found in {sar_dir}. Available: {available_glaciers}"
+                )
+            if split == "val":
+                self._file_pairs = [p for p in pairs if p[0].stem.split("_")[0] == config.val_glacier]
+            else:
+                self._file_pairs = [p for p in pairs if p[0].stem.split("_")[0] != config.val_glacier]
         else:
             self._file_pairs = pairs
 

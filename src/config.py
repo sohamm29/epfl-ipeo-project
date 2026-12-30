@@ -19,7 +19,7 @@ class GlacierDatasetConfig:
     """Dataset tiling, splitting, normalization, and DataLoader parameters."""
 
     tile_size: int
-    val_split: float
+    val_glacier: str
     seed: int
     batch_size: int
     num_workers: int
@@ -34,8 +34,10 @@ class TrainingConfig:
     in_channels: int
     num_classes: int
     base_channels: int
+    dropout: float
     epochs: int
     learning_rate: float
+    weight_decay: float
     min_learning_rate: float
     lr_factor: float
     lr_patience: int

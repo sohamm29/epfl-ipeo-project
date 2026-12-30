@@ -5,19 +5,22 @@ import torch.nn as nn
 
 
 class DoubleConv(nn.Module):
-    """Two consecutive 3x3 Conv -> GroupNorm -> LeakyReLU blocks preserving spatial dimensions."""
+    """Two consecutive 3x3 Conv -> GroupNorm -> LeakyReLU blocks with optional spatial dropout."""
 
-    def __init__(self, in_channels: int, out_channels: int) -> None:
+    def __init__(self, in_channels: int, out_channels: int, dropout: float = 0.0) -> None:
         """Initialize the double convolution block."""
         super().__init__()
-        self.block = nn.Sequential(
+        layers: list[nn.Module] = [
             nn.Conv2d(in_channels, out_channels, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(8, out_channels),
             nn.LeakyReLU(inplace=True),
             nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(8, out_channels),
             nn.LeakyReLU(inplace=True),
-        )
+        ]
+        if dropout > 0.0:
+            layers.append(nn.Dropout2d(p=dropout))
+        self.block = nn.Sequential(*layers)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         """Apply two 3x3 convolutions with GroupNorm and LeakyReLU."""
@@ -32,7 +35,13 @@ class BaseUNet(nn.Module):
     ``(B, num_classes, H, W)`` when ``H`` and ``W`` are divisible by 16.
     """
 
-    def __init__(self, in_channels: int = 1, num_classes: int = 4, base_channels: int = 64) -> None:
+    def __init__(
+        self,
+        in_channels: int = 1,
+        num_classes: int = 4,
+        base_channels: int = 64,
+        dropout: float = 0.0,
+    ) -> None:
         """Initialize encoder stages, bottleneck, decoder stages, and 1x1 output projection."""
         super().__init__()
         c = base_channels
@@ -42,14 +51,14 @@ class BaseUNet(nn.Module):
         self.enc1 = DoubleConv(in_channels, c)
         self.enc2 = DoubleConv(c, c * 2)
         self.enc3 = DoubleConv(c * 2, c * 4)
-        self.enc4 = DoubleConv(c * 4, c * 8)
+        self.enc4 = DoubleConv(c * 4, c * 8, dropout=dropout)
 
         # Bottleneck
-        self.bottleneck = DoubleConv(c * 8, c * 16)
+        self.bottleneck = DoubleConv(c * 8, c * 16, dropout=dropout)
 
         # Decoder
         self.up4 = nn.ConvTranspose2d(c * 16, c * 8, kernel_size=2, stride=2)
-        self.dec4 = DoubleConv(c * 16, c * 8)
+        self.dec4 = DoubleConv(c * 16, c * 8, dropout=dropout)
         self.up3 = nn.ConvTranspose2d(c * 8, c * 4, kernel_size=2, stride=2)
         self.dec3 = DoubleConv(c * 8, c * 4)
         self.up2 = nn.ConvTranspose2d(c * 4, c * 2, kernel_size=2, stride=2)
