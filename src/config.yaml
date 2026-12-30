@@ -16,7 +16,7 @@ training:
   num_classes: 4
   base_channels: 64
   dropout: 0.2
-  epochs: 40
+  epochs: 50
   learning_rate: 0.001
   weight_decay: 0.0001
   min_learning_rate: 0.00001
