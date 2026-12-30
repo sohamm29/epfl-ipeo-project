@@ -8,12 +8,11 @@ from typing import Any
 import numpy as np
 import torch
 import torchvision.transforms.v2 as T
+from config import CONFIG, GlacierDatasetConfig
 from loguru import logger
 from PIL import Image
 from torch.utils.data import Dataset
 from torchvision import tv_tensors
-
-from config import CONFIG, GlacierDatasetConfig
 from utils.data_types import GlacierClasses
 
 default_train_transforms = T.Compose(
@@ -89,9 +88,7 @@ class GlacierDataset(Dataset):
         if split in ("train", "val"):
             available_glaciers = sorted({sar_path.stem.split("_")[0] for sar_path, _ in pairs})
             if config.val_glacier not in available_glaciers:
-                raise ValueError(
-                    f"val_glacier='{config.val_glacier}' not found in {sar_dir}. Available: {available_glaciers}"
-                )
+                raise ValueError(f"val_glacier='{config.val_glacier}' not found in {sar_dir}. Available: {available_glaciers}")
             if split == "val":
                 self._file_pairs = [p for p in pairs if p[0].stem.split("_")[0] == config.val_glacier]
             else:
