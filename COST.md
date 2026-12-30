@@ -7,4 +7,5 @@ Automatically updated at the end of `src/report.ipynb`.
 | N/A | unet-base | N/A | 1 x Tesla V100-SXM2-32GB | N/A | N/A | N/A |
 | 2026-12-29 10:12:00 | unet-base | 20 | 1 x Tesla V100-SXM2-32GB | 6103.5 | 0.4132 | 0.0153 |
 | 2026-12-29 21:49:00 | unet-base | 20 | 1 x Tesla V100-SXM2-32GB | 6241.5 | 0.4326 | 0.0170 |
-| **Total (3 runs)** | — | **40** | — | **12345.0** | **0.8458** | **0.0323** |
+| 2026-12-30 02:49:00 | unet-base | 40 | 1 x Tesla V100-SXM2-32GB | 12351.2 | 0.7345 | 0.0256 |
+| **Total (4 runs)** | — | **80** | — | **24696.2** | **1.5803** | **0.0579** |
