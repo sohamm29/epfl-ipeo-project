@@ -12,7 +12,7 @@ repos:
         exclude: ^charts/.*$
       - id: check-json
       - id: check-added-large-files
-        args: ["--enforce-all", "--maxkb=501200"]  #500MB limit
+        args: ["--enforce-all", "--maxkb=102400"]  #100MB limit
       - id: check-illegal-windows-names
       - id: check-shebang-scripts-are-executable
       - id: check-merge-conflict

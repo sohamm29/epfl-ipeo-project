@@ -1,7 +1,8 @@
 # project specific
 data/
 data.zip
-
+checkpoints/
+checkpoints.zip
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
