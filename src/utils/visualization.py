@@ -12,6 +12,7 @@ from matplotlib import pyplot as plt
 from matplotlib.figure import Figure
 from PIL import Image
 from utils.data_types import GlacierClasses, RadarBand
+from utils.sliding_window import predict_sliding_window
 
 
 def _get_date(filename: Path) -> datetime | None:
@@ -497,9 +498,11 @@ def plot_predictions(
     dataset: Any,
     device: torch.device,
     max_samples: int | None = 50,
+    tile_size: int | None = None,
+    pad_value: float = 0.0,
 ) -> None:
     """
-    Interactive notebook visualizer comparing SAR input tiles, ground-truth zone masks,
+    Interactive notebook visualizer comparing SAR inputs, ground-truth zone masks,
     and model segmentation predictions side by side.
     """
     num_samples = len(dataset) if max_samples is None else min(len(dataset), max_samples)
@@ -512,8 +515,12 @@ def plot_predictions(
 
     def show(idx: int) -> None:
         image, mask = dataset[idx]
+        img_batch = image.unsqueeze(0).to(device)
         with torch.no_grad():
-            logits = model(image.unsqueeze(0).to(device))
+            if tile_size is not None:
+                logits = predict_sliding_window(model=model, image=img_batch, tile_size=tile_size, pad_value=pad_value)
+            else:
+                logits = model(img_batch)
             pred = logits.argmax(dim=1).squeeze(0).cpu().numpy()
 
         sar_np = image.squeeze(0).cpu().numpy()
@@ -522,7 +529,7 @@ def plot_predictions(
 
         fig, axs = plt.subplots(1, 3, figsize=(12, 4))
         axs[0].imshow(sar_np, cmap="gray")
-        axs[0].set_title("SAR Input Tile")
+        axs[0].set_title("SAR Input")
 
         axs[1].imshow(gt_np, cmap=cmap, vmin=0, vmax=vmax)
         axs[1].set_title("Ground Truth")
@@ -534,7 +541,7 @@ def plot_predictions(
         for ax in axs:
             ax.axis("off")
 
-        fig.suptitle(f"Tile {idx} | Pixel Accuracy: {pixel_acc:.1%}", y=0.04)
+        fig.suptitle(f"Scene {idx} | Pixel Accuracy: {pixel_acc:.1%}", y=0.04)
         fig.tight_layout()
         plt.show()
 

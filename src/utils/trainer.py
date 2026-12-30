@@ -1,4 +1,4 @@
-"""Minimal plain-PyTorch training and evaluation loops for semantic segmentation."""
+"""Plain-PyTorch segmentation loss, training, and evaluation loops."""
 
 import time
 from pathlib import Path
@@ -6,12 +6,41 @@ from typing import Any
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 from loguru import logger
 from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
+from utils.checkpoints import CheckpointManager
 from utils.metrics import SegmentationMetrics
+from utils.sliding_window import predict_sliding_window
+
+
+class DiceCELoss(nn.Module):
+    """
+    Equal combination of unweighted Cross-Entropy and batch-level soft Macro Dice loss.
+    MacroSoft Dice adds to the cost a term which penalises False Positives as much as Negatives, good for cases
+    where classes are imbalanced, and inverse_freq weighted CE is overconservative.
+    """
+
+    def __init__(self, num_classes: int, smooth: float = 1e-6) -> None:
+        """Initialize unweighted CE and soft Macro Dice loss."""
+        super().__init__()
+        self.num_classes = num_classes
+        self.smooth = smooth
+        self.ce = nn.CrossEntropyLoss()
+
+    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+        """Compute ``0.5 * CrossEntropy + 0.5 * MacroSoftDice`` over the batch."""
+        ce_loss = self.ce(logits, targets)
+        probs = torch.softmax(logits, dim=1)
+        one_hot = F.one_hot(targets, num_classes=self.num_classes).permute(0, 3, 1, 2).to(probs.dtype)
+        dims = (0, 2, 3)
+        intersection = (probs * one_hot).sum(dim=dims)
+        denom = probs.sum(dim=dims) + one_hot.sum(dim=dims)
+        dice_loss = 1.0 - ((2.0 * intersection + self.smooth) / (denom + self.smooth)).mean()
+        return 0.5 * ce_loss + 0.5 * dice_loss
 
 
 def evaluate(
@@ -22,11 +51,15 @@ def evaluate(
     num_classes: int,
     class_names: list[str] | None = None,
     ignore_index: int | None = None,
+    tile_size: int | None = None,
+    pad_value: float = 0.0,
+    eval_batch_size: int = 16,
     desc: str = "Val",
 ) -> tuple[float, dict[str, Any]]:
     """
     Evaluate a segmentation model on a DataLoader without gradient tracking.
 
+    When ``tile_size`` is provided, performs overlapping sliding-window inference on full unpadded scenes.
     Returns ``(avg_loss, metrics_dict)`` where ``metrics_dict`` comes from ``SegmentationMetrics.compute()``.
     """
     model.eval()
@@ -40,7 +73,17 @@ def evaluate(
             images = images.to(device, non_blocking=True)
             masks = masks.to(device, non_blocking=True)
 
-            logits = model(images)
+            if tile_size is not None:
+                logits = predict_sliding_window(
+                    model=model,
+                    image=images,
+                    tile_size=tile_size,
+                    pad_value=pad_value,
+                    batch_size=eval_batch_size,
+                )
+            else:
+                logits = model(images)
+
             loss = criterion(logits, masks)
 
             batch_size = images.size(0)
@@ -65,23 +108,22 @@ def train_model(
     num_classes: int,
     class_names: list[str] | None = None,
     ignore_index: int | None = None,
+    tile_size: int | None = None,
+    pad_value: float = 0.0,
+    eval_batch_size: int = 16,
     checkpoint_path: str | Path | None = None,
     resume: bool = True,
 ) -> dict[str, list[float]]:
     """
     Run a plain PyTorch train/validation loop with tqdm progress bars, observability logging,
-    best-checkpoint saving, and atomic per-epoch latest-checkpoint saving with crash resume.
+    and checkpoint management via ``CheckpointManager`` (best ``val_mIoU`` + latest crash resume).
 
     Returns a history dictionary containing per-epoch ``train_loss``, ``val_loss``,
     ``val_mean_iou``, ``val_macro_f1``, ``val_overall_accuracy``, ``val_macro_precision``,
     ``lr``, and ``epoch_time_s``.
     """
     model.to(device)
-    ckpt_path = Path(checkpoint_path) if checkpoint_path is not None else None
-    latest_path: Path | None = None
-    if ckpt_path is not None:
-        ckpt_path.parent.mkdir(parents=True, exist_ok=True)
-        latest_path = ckpt_path.with_name(f"{ckpt_path.stem.removesuffix('_best')}_latest{ckpt_path.suffix}")
+    ckpt = CheckpointManager(checkpoint_path)
 
     history: dict[str, list[float]] = {
         "train_loss": [],
@@ -93,28 +135,15 @@ def train_model(
         "lr": [],
         "epoch_time_s": [],
     }
-    best_val_loss = float("inf")
-    best_epoch = 0
     start_epoch = 1
 
-    if resume and latest_path is not None and latest_path.exists():
-        state = torch.load(latest_path, map_location=device, weights_only=True)
-        model.load_state_dict(state["model_state_dict"])
-        optimizer.load_state_dict(state["optimizer_state_dict"])
-        if "scheduler_state_dict" in state:
-            scheduler.load_state_dict(state["scheduler_state_dict"])
-        best_val_loss = float(state["best_val_loss"])
-        best_epoch = int(state["best_epoch"])
-        history = state["history"]
-        start_epoch = int(state["epoch"]) + 1
-        logger.info(
-            f"Resumed from {latest_path.name} "
-            f"(completed epoch {state['epoch']}/{epochs}, "
-            f"best_epoch={best_epoch}, best_val_loss={best_val_loss:.4f})"
-        )
-        if start_epoch > epochs:
-            logger.info(f"Training already reached target epochs ({state['epoch']}/{epochs}); skipping.")
-            return history
+    if resume:
+        resumed = ckpt.resume(model, optimizer, scheduler, device, epochs)
+        if resumed is not None:
+            start_epoch, history = resumed
+            if start_epoch > epochs:
+                logger.info(f"Training already reached target epochs ({start_epoch - 1}/{epochs}); skipping.")
+                return history
 
     use_cuda = device.type == "cuda"
     if use_cuda:
@@ -164,10 +193,14 @@ def train_model(
             num_classes=num_classes,
             class_names=class_names,
             ignore_index=ignore_index,
+            tile_size=tile_size,
+            pad_value=pad_value,
+            eval_batch_size=eval_batch_size,
             desc=f"Epoch {epoch}/{epochs} [Val]",
         )
+        val_miou = float(val_metrics["mean_iou"])
         if isinstance(scheduler, ReduceLROnPlateau):
-            scheduler.step(val_loss)
+            scheduler.step(val_miou)
         else:
             scheduler.step()
         if use_cuda:
@@ -176,44 +209,19 @@ def train_model(
 
         history["train_loss"].append(train_loss)
         history["val_loss"].append(val_loss)
-        history["val_mean_iou"].append(val_metrics["mean_iou"])
+        history["val_mean_iou"].append(val_miou)
         history["val_macro_f1"].append(val_metrics["macro_f1"])
         history["val_overall_accuracy"].append(val_metrics["overall_accuracy"])
         history["val_macro_precision"].append(val_metrics["macro_precision"])
         history["lr"].append(current_lr)
         history["epoch_time_s"].append(epoch_time_s)
 
-        saved_tag = ""
-        if val_loss < best_val_loss:
-            best_val_loss = val_loss
-            best_epoch = epoch
-            if ckpt_path is not None:
-                best_tmp = ckpt_path.with_name(f"{ckpt_path.name}.tmp")
-                torch.save(model.state_dict(), best_tmp)
-                best_tmp.replace(ckpt_path)
-                saved_tag = f" | saved best -> {ckpt_path.name}"
-
-        if latest_path is not None:
-            latest_tmp = latest_path.with_name(f"{latest_path.name}.tmp")
-            torch.save(
-                {
-                    "epoch": epoch,
-                    "model_state_dict": model.state_dict(),
-                    "optimizer_state_dict": optimizer.state_dict(),
-                    "scheduler_state_dict": scheduler.state_dict(),
-                    "best_val_loss": best_val_loss,
-                    "best_epoch": best_epoch,
-                    "history": history,
-                },
-                latest_tmp,
-            )
-            latest_tmp.replace(latest_path)
-            saved_tag += f" | saved latest -> {latest_path.name}"
+        saved_tag = ckpt.save_epoch(epoch, val_miou, model, optimizer, scheduler, history)
 
         logger.info(
             f"Epoch {epoch:02d}/{epochs:02d} | lr={current_lr:.2e} | "
             f"train_loss={train_loss:.4f} | val_loss={val_loss:.4f} | "
-            f"val_mIoU={val_metrics['mean_iou']:.4f} | val_F1={val_metrics['macro_f1']:.4f} | "
+            f"val_mIoU={val_miou:.4f} | val_F1={val_metrics['macro_f1']:.4f} | "
             f"val_OA={val_metrics['overall_accuracy']:.4f} | val_Prec={val_metrics['macro_precision']:.4f} | "
             f"time={epoch_time_s:.1f}s ({train_throughput:.1f} tiles/s){saved_tag}"
         )
@@ -224,7 +232,7 @@ def train_model(
     logger.info(
         f"Training complete | total_time={total_time_s:.1f}s | "
         f"avg_throughput={avg_throughput:.1f} tiles/s | "
-        f"best_epoch={best_epoch}/{epochs} (val_loss={best_val_loss:.4f}){vram_summary}"
+        f"best_epoch={ckpt.best_epoch}/{epochs} (val_mIoU={ckpt.best_val_miou:.4f}){vram_summary}"
     )
 
     return history

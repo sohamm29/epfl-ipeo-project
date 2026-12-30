@@ -3,10 +3,11 @@ runtime:
   country_iso_code: CHE
 
 glacier_dataset:
-  tile_size: 512
-  val_glacier: Crane
-  seed: 42
-  batch_size: 4
+  tile_size: 256
+  crops_per_scene: 8      # how many random crops to get per image/scene
+  val_glacier: Crane      # omission of a glacier in validation to simulate test
+  seed: 42                # seed to make randomiser deterministic
+  batch_size: 16
   num_workers: 0
   mean: 0.278
   std_dev: 0.275
@@ -14,9 +15,9 @@ glacier_dataset:
 training:
   in_channels: 1
   num_classes: 4
-  base_channels: 64
+  base_channels: 32
   dropout: 0.2
-  epochs: 50
+  epochs: 40
   learning_rate: 0.001
   weight_decay: 0.0001
   min_learning_rate: 0.00001
