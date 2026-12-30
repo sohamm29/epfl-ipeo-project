@@ -1,19 +1,27 @@
 runtime:
   debug: true
+  country_iso_code: CHE
 
 glacier_dataset:
   tile_size: 256
-  val_split: 0.1
-  seed: 42
+  crops_per_scene: 8      # how many random crops to get per image/scene
+  val_glacier: Crane      # omission of a glacier in validation to simulate test
+  seed: 42                # seed to make randomiser deterministic
   batch_size: 16
-  num_workers: 4
+  num_workers: 0
   mean: 0.278
   std_dev: 0.275
 
 training:
   in_channels: 1
   num_classes: 4
-  base_channels: 64
-  epochs: 20
+  base_channels: 32
+  dropout: 0.2
+  epochs: 40
   learning_rate: 0.001
-  checkpoint_path: checkpoints/base_unet_best.pt
+  weight_decay: 0.0001
+  min_learning_rate: 0.00001
+  lr_factor: 0.5
+  lr_patience: 3
+  checkpoint_base_path: checkpoints/base_unet_512_best.pt
+  checkpoint_fine_tuned_path: checkpoints/fine_tuned_unet_best.pt

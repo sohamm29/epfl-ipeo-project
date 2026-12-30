@@ -1,9 +1,7 @@
 """PyTorch Dataset for the CaFFe SAR glacier dataset."""
 
-import math
-from collections.abc import Callable
+import random
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import torch
@@ -11,36 +9,19 @@ import torchvision.transforms.v2 as T
 from config import CONFIG, GlacierDatasetConfig
 from loguru import logger
 from PIL import Image
-from sklearn.model_selection import train_test_split
 from torch.utils.data import Dataset
 from torchvision import tv_tensors
 from utils.data_types import GlacierClasses
-
-default_train_transforms = T.Compose(
-    [
-        T.RandomHorizontalFlip(p=0.5),
-        T.RandomVerticalFlip(p=0.5),
-        T.ToDtype(torch.float32, scale=True),
-        T.Normalize(mean=[CONFIG.glacier_dataset.mean], std=[CONFIG.glacier_dataset.std_dev]),
-    ]
-)
-
-default_eval_transforms = T.Compose(
-    [
-        T.ToDtype(torch.float32, scale=True),
-        T.Normalize(mean=[CONFIG.glacier_dataset.mean], std=[CONFIG.glacier_dataset.std_dev]),
-    ]
-)
 
 
 class GlacierDataset(Dataset):
     """
     PyTorch Dataset for the CaFFe glacier SAR dataset (Gourmelon et al., 2022).
 
-    Each item returns ``(image, mask)`` where:
-    - ``image``: ``float32`` tensor of shape ``(1, tile_size, tile_size)``, z-score normalized.
-    - ``mask``: ``int64`` tensor of shape ``(tile_size, tile_size)`` with class indices
-      ``{0: NA, 1: ROCK, 2: GLACIER, 3: OCEAN}`` ready for ``nn.CrossEntropyLoss``.
+    - ``split="train"`` returns random ``(tile_size, tile_size)`` augmented crops (``crops_per_scene``
+      per scene per epoch) with ``NA`` pixels kept strictly at ``0.0`` prior to normalization.
+    - ``split="val"`` and ``split="test"`` return full unpadded scenes ``(1, H, W)`` and ``(H, W)``
+      for overlapping sliding-window inference without synthetic padding bias.
     """
 
     def __init__(
@@ -48,16 +29,16 @@ class GlacierDataset(Dataset):
         data_root: str | Path,
         split: str = "train",
         config: GlacierDatasetConfig = CONFIG.glacier_dataset,
-        transforms: Callable[..., Any] | None = None,
     ) -> None:
         """
-        Resolve image/mask pairs, perform scene-level train/val splitting, and index tiles.
+        Resolve image/mask pairs and perform split train/val by leaving out a whole glacier.
 
         Args:
             data_root: Path to folder containing ``sar_images/`` and ``zones/``.
             split: Dataset split (``"train"``, ``"val"``, or ``"test"``).
-            config: ``GlacierDatasetConfig`` specifying tile size, split ratio, seed, and normalization.
-            transforms: Optional joint ``torchvision.transforms.v2`` transform taking ``(image, mask)``.
+            config: ``GlacierDatasetConfig`` specifying crop size, crops per scene, held-out val glacier,
+                seed, and normalization stats.
+            transforms: Optional custom joint transform taking ``(image, mask)``.
         """
         if split not in ("train", "val", "test"):
             raise ValueError(f"split must be 'train', 'val', or 'test', got '{split}'.")
@@ -65,101 +46,95 @@ class GlacierDataset(Dataset):
         self._config = config
         self._split = split
         self._tile_size = config.tile_size
-        self._transforms = (
-            transforms if transforms is not None else (default_train_transforms if split == "train" else default_eval_transforms)
+        self._crops_per_scene = config.crops_per_scene if split == "train" else 1  # i.e. no cropping if val/test
+
+        self._spatial_transforms = T.Compose(
+            [
+                T.RandomCrop((self._tile_size, self._tile_size)),
+                T.RandomHorizontalFlip(p=0.5),
+                T.RandomVerticalFlip(p=0.5),
+            ]
         )
+        self._to_float = T.ToDtype(torch.float32, scale=True)
+        self._photometric_transforms = T.Compose(
+            [
+                T.RandomApply([T.ColorJitter(brightness=0.25, contrast=0.25)], p=0.5),
+                T.RandomApply([T.GaussianNoise(mean=0.0, sigma=0.05, clip=True)], p=0.5),
+            ]
+        )
+        self._normalize = T.Normalize(mean=[config.mean], std=[config.std_dev])
 
         root = Path(data_root)
         folder = "test" if split == "test" else "train"
         sar_dir = root / "sar_images" / folder
         zones_dir = root / "zones" / folder
 
+        # get image, gt_mah pairs
         sar_files = sorted(sar_dir.glob("*.png"))
-        if not sar_files:
-            raise FileNotFoundError(f"No SAR PNG files found in {sar_dir}.")
-
         pairs: list[tuple[Path, Path]] = []
         for sar_path in sar_files:
             mask_path = zones_dir / f"{sar_path.stem}_zones.png"
-            if not mask_path.exists():
-                raise FileNotFoundError(f"Missing zone mask '{mask_path}' for '{sar_path}'.")
             pairs.append((sar_path, mask_path))
 
-        # Split at the scene level before tiling so tiles from the same scene never leak across train and val.
+        # Leave-one-glacier-out split so validation measures generalization to an unseen glacier.
         if split in ("train", "val"):
-            glaciers = [sar_path.stem.split("_")[0] for sar_path, _ in pairs]
-            train_pairs, val_pairs = train_test_split(
-                pairs,
-                test_size=config.val_split,
-                random_state=config.seed,
-                stratify=glaciers,  # use glacier names as stratification index
-            )
-            self._file_pairs = list(train_pairs if split == "train" else val_pairs)
+            available_glaciers = sorted({sar_path.stem.split("_")[0] for sar_path, _ in pairs})
+            if config.val_glacier not in available_glaciers:
+                raise ValueError(f"val_glacier='{config.val_glacier}' not found in {sar_dir}. Available: {available_glaciers}")
+
+            if split == "val":
+                self._file_pairs = [p for p in pairs if p[0].stem.split("_")[0] == config.val_glacier]
+            else:
+                self._file_pairs = [p for p in pairs if p[0].stem.split("_")[0] != config.val_glacier]
         else:
             self._file_pairs = pairs
 
-        self._tiles = self._build_tile_index()
-        logger.debug(
-            f"GlacierDataset(split='{split}'): {len(self._file_pairs)} scenes -> "
-            f"{len(self._tiles)} tiles of {self._tile_size}x{self._tile_size}"
-        )
+        if split == "train":
+            logger.debug(
+                f"GlacierDataset(split='train'): {len(self._file_pairs)} scenes x {self._crops_per_scene} "
+                f"random crops -> {len(self)} samples of {self._tile_size}x{self._tile_size}"
+            )
+        else:
+            logger.debug(f"GlacierDataset(split='{split}'): {len(self._file_pairs)} full unpadded scenes")
 
-    def _build_tile_index(self) -> list[tuple[Path, Path, int, int]]:
-        """Read image headers and precompute ``(sar_path, mask_path, top, left)`` coordinates for all tiles."""
-        tiles: list[tuple[Path, Path, int, int]] = []
-        tile_size = self._tile_size
+    def _apply_train_transforms(self, image: tv_tensors.Image, mask: tv_tensors.Mask) -> tuple[torch.Tensor, torch.Tensor]:
+        """Apply paired spatial crop/flip/90-deg rotations, SAR jitter/noise with NA kept strictly 0, and normalize."""
+        image, mask = self._spatial_transforms(image, mask)
+        k = random.randint(0, 3)
+        if k:
+            image = torch.rot90(image, k, dims=(-2, -1))
+            mask = torch.rot90(mask, k, dims=(-2, -1))
+        img_t = self._photometric_transforms(self._to_float(image))
+        mask_t = mask.as_subclass(
+            torch.Tensor
+        ).contiguous()  # after rotation memory might not be so contiguous ensures the memory is also updated
 
-        for sar_path, mask_path in self._file_pairs:
-            with Image.open(sar_path) as sar_img, Image.open(mask_path) as mask_img:
-                width, height = sar_img.size
-                if mask_img.size != (width, height):
-                    raise ValueError(
-                        f"Size mismatch between '{sar_path.name}' ({width}x{height}) and '{mask_path.name}' {mask_img.size}."
-                    )
+        # Keep real NA pixels (SAR shadows / outside swath) strictly at 0.0 before z-score normalization.
+        img_t = img_t.masked_fill(mask_t.unsqueeze(0) == int(GlacierClasses.NA), 0.0)
+        img_t = self._normalize(img_t).as_subclass(torch.Tensor).contiguous()
+        return img_t, mask_t
 
-            # scales image size to be the next size to be tileable
-            padded_h = math.ceil(height / tile_size) * tile_size
-            padded_w = math.ceil(width / tile_size) * tile_size
-
-            # store all indices for tiles produced
-            for top in range(0, padded_h, tile_size):
-                for left in range(0, padded_w, tile_size):
-                    tiles.append((sar_path, mask_path, top, left))
-
-        return tiles
-
-    @staticmethod
-    def _extract_padded_tile(arr: np.ndarray, top: int, left: int, tile_size: int, pad_value: int = 0) -> np.ndarray:
-        """Crop a tile at ``(top, left)`` and pad bottom/right edges to ``tile_size``."""
-        crop = arr[top : top + tile_size, left : left + tile_size]
-
-        # number of cells to pad to tile
-        pad_bottom = tile_size - crop.shape[0]
-        pad_right = tile_size - crop.shape[1]
-        pad_top = 0
-        pad_left = 0
-
-        padding_height = (pad_top, pad_bottom)
-        padding_width = (pad_left, pad_right)
-
-        padded_tile = np.pad(crop, (padding_height, padding_width), constant_values=pad_value)
-        return padded_tile
+    def _apply_eval_transforms(self, image: tv_tensors.Image, mask: tv_tensors.Mask) -> tuple[torch.Tensor, torch.Tensor]:
+        """Scale and z-score normalize a full unpadded scene for sliding-window evaluation."""
+        img_t = self._normalize(self._to_float(image)).as_subclass(torch.Tensor)
+        mask_t = mask.as_subclass(torch.Tensor)
+        return img_t, mask_t
 
     def __len__(self) -> int:
-        """Return total number of tiles in this split."""
-        return len(self._tiles)
+        """Return total number of random crops (train) or full scenes (val/test)."""
+        return len(self._file_pairs) * self._crops_per_scene
 
     def __getitem__(self, idx: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """Load one dynamically zero-padded SAR tile and aligned zone mask."""
-        sar_path, mask_path, top, left = self._tiles[idx]
+        """Load one SAR scene and zone mask, returning either a random augmented crop (train) or full scene (val/test)."""
+        sar_path, mask_path = self._file_pairs[idx % len(self._file_pairs)]
 
         with Image.open(sar_path) as sar_img, Image.open(mask_path) as mask_img:
-            sar_arr = np.asarray(sar_img.convert("L"), dtype=np.uint8)
-            mask_arr = np.asarray(mask_img.convert("L"), dtype=np.uint8)
+            sar_arr = np.array(sar_img.convert("L"), dtype=np.uint8)
+            mask_arr = np.array(mask_img.convert("L"), dtype=np.uint8)
 
-        sar_tile = self._extract_padded_tile(sar_arr, top, left, self._tile_size, pad_value=0)
-        mask_tile = self._extract_padded_tile(mask_arr, top, left, self._tile_size, pad_value=int(GlacierClasses.NA))
+        image = tv_tensors.Image(torch.from_numpy(sar_arr).unsqueeze(0))
+        mask = tv_tensors.Mask(torch.from_numpy(GlacierClasses.to_class_indices(mask_arr)))
 
-        image = tv_tensors.Image(torch.from_numpy(sar_tile).unsqueeze(0))
-        mask = tv_tensors.Mask(torch.from_numpy(GlacierClasses.to_class_indices(mask_tile)))
-        return self._transforms(image, mask)
+        if self._split == "train":
+            return self._apply_train_transforms(image, mask)
+        return self._apply_eval_transforms(image, mask)

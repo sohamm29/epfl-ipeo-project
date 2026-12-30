@@ -11,14 +11,16 @@ class RuntimeConfig:
     """Runtime execution flags."""
 
     debug: bool
+    country_iso_code: str
 
 
 @dataclass(frozen=True)
 class GlacierDatasetConfig:
-    """Dataset tiling, splitting, normalization, and DataLoader parameters."""
+    """Dataset cropping, splitting, normalization, and DataLoader parameters."""
 
     tile_size: int
-    val_split: float
+    crops_per_scene: int
+    val_glacier: str
     seed: int
     batch_size: int
     num_workers: int
@@ -33,9 +35,15 @@ class TrainingConfig:
     in_channels: int
     num_classes: int
     base_channels: int
+    dropout: float
     epochs: int
     learning_rate: float
-    checkpoint_path: str
+    weight_decay: float
+    min_learning_rate: float
+    lr_factor: float
+    lr_patience: int
+    checkpoint_base_path: str
+    checkpoint_fine_tuned_path: str
 
 
 @dataclass(frozen=True)
