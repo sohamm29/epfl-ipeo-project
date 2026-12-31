@@ -16,7 +16,7 @@ class RuntimeConfig:
 
 @dataclass(frozen=True)
 class GlacierDatasetConfig:
-    """Dataset cropping, splitting, normalization, and DataLoader parameters."""
+    """Dataset cropping, splitting, and DataLoader parameters."""
 
     tile_size: int
     crops_per_scene: int
@@ -24,8 +24,6 @@ class GlacierDatasetConfig:
     seed: int
     batch_size: int
     num_workers: int
-    mean: float
-    std_dev: float
 
 
 @dataclass(frozen=True)

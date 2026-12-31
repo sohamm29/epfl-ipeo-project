@@ -1,6 +1,8 @@
 """PyTorch Dataset for the CaFFe SAR glacier dataset."""
 
+import math
 import random
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -19,9 +21,10 @@ class GlacierDataset(Dataset):
     PyTorch Dataset for the CaFFe glacier SAR dataset (Gourmelon et al., 2022).
 
     - ``split="train"`` returns random ``(tile_size, tile_size)`` augmented crops (``crops_per_scene``
-      per scene per epoch) with ``NA`` pixels kept strictly at ``0.0`` prior to normalization.
-    - ``split="val"`` and ``split="test"`` return full unpadded scenes ``(1, H, W)`` and ``(H, W)``
-      for overlapping sliding-window inference without synthetic padding bias.
+      per scene per epoch), normalized per full scene over valid (``SAR > 0``) pixels with genuine
+      ``SAR == 0`` pixels preserved cleanly across photometric augmentations.
+    - ``split="val"`` and ``split="test"`` return full unpadded per-scene normalized scenes
+      ``(1, H, W)`` and ``(H, W)`` for overlapping sliding-window inference.
     """
 
     def __init__(
@@ -29,16 +32,17 @@ class GlacierDataset(Dataset):
         data_root: str | Path,
         split: str = "train",
         config: GlacierDatasetConfig = CONFIG.glacier_dataset,
+        glacier: str | None = None,
     ) -> None:
         """
-        Resolve image/mask pairs and perform split train/val by leaving out a whole glacier.
+        Resolve image/mask pairs and perform leave-one-glacier-out train/val splitting.
 
         Args:
             data_root: Path to folder containing ``sar_images/`` and ``zones/``.
             split: Dataset split (``"train"``, ``"val"``, or ``"test"``).
             config: ``GlacierDatasetConfig`` specifying crop size, crops per scene, held-out val glacier,
-                seed, and normalization stats.
-            transforms: Optional custom joint transform taking ``(image, mask)``.
+                and seed.
+            glacier: Optional glacier name filter (e.g., ``"COL"`` or ``"Mapple"`` for per-glacier test evaluation).
         """
         if split not in ("train", "val", "test"):
             raise ValueError(f"split must be 'train', 'val', or 'test', got '{split}'.")
@@ -62,14 +66,13 @@ class GlacierDataset(Dataset):
                 T.RandomApply([T.GaussianNoise(mean=0.0, sigma=0.05, clip=True)], p=0.5),
             ]
         )
-        self._normalize = T.Normalize(mean=[config.mean], std=[config.std_dev])
 
         root = Path(data_root)
         folder = "test" if split == "test" else "train"
         sar_dir = root / "sar_images" / folder
         zones_dir = root / "zones" / folder
 
-        # get image, gt_mah pairs
+        # get image, gt_mask pairs
         sar_files = sorted(sar_dir.glob("*.png"))
         pairs: list[tuple[Path, Path]] = []
         for sar_path in sar_files:
@@ -89,6 +92,9 @@ class GlacierDataset(Dataset):
         else:
             self._file_pairs = pairs
 
+        if glacier is not None:
+            self._file_pairs = [p for p in self._file_pairs if p[0].stem.split("_")[0] == glacier]
+
         if split == "train":
             logger.debug(
                 f"GlacierDataset(split='train'): {len(self._file_pairs)} scenes x {self._crops_per_scene} "
@@ -97,26 +103,60 @@ class GlacierDataset(Dataset):
         else:
             logger.debug(f"GlacierDataset(split='{split}'): {len(self._file_pairs)} full unpadded scenes")
 
-    def _apply_train_transforms(self, image: tv_tensors.Image, mask: tv_tensors.Mask) -> tuple[torch.Tensor, torch.Tensor]:
-        """Apply paired spatial crop/flip/90-deg rotations, SAR jitter/noise with NA kept strictly 0, and normalize."""
+    @staticmethod
+    def _scene_stats(sar_float: torch.Tensor) -> tuple[float, float]:
+        """Compute per-scene mean and std over valid (``SAR > 0``) pixels."""
+        valid = sar_float[sar_float > 0.0]
+        if valid.numel() == 0:
+            return 0.0, 1.0
+        mean = float(valid.mean())
+        std = max(float(valid.std(unbiased=False)), 1e-6)
+        return mean, std
+
+    def sample_weights(self) -> list[float]:
+        """
+        Return per-sample weights for ``WeightedRandomSampler`` combining glacier and sensor balance
+        with square-root damping: ``1 / sqrt(count(glacier) * count(sensor))``.
+        """
+        meta = [(p.stem.split("_")[0], p.stem.split("_")[2]) for p, _ in self._file_pairs]
+        glacier_counts = Counter(g for g, _ in meta)
+        sensor_counts = Counter(s for _, s in meta)
+        scene_weights = [1.0 / math.sqrt(glacier_counts[g] * sensor_counts[s]) for g, s in meta]
+        return (
+            scene_weights * self._crops_per_scene
+        )  # * crops_per_scene as sampler needs a 1:1 mapping from weight to image and we index cyclically
+
+    def _apply_train_transforms(
+        self,
+        image: tv_tensors.Image,
+        mask: tv_tensors.Mask,
+        mean: float,
+        std: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Apply paired spatial transforms, SAR jitter/noise preserving raw ``SAR == 0`` pixels, and per-scene z-score."""
         image, mask = self._spatial_transforms(image, mask)
         k = random.randint(0, 3)
         if k:
             image = torch.rot90(image, k, dims=(-2, -1))
             mask = torch.rot90(mask, k, dims=(-2, -1))
-        img_t = self._photometric_transforms(self._to_float(image))
-        mask_t = mask.as_subclass(
-            torch.Tensor
-        ).contiguous()  # after rotation memory might not be so contiguous ensures the memory is also updated
 
-        # Keep real NA pixels (SAR shadows / outside swath) strictly at 0.0 before z-score normalization.
-        img_t = img_t.masked_fill(mask_t.unsqueeze(0) == int(GlacierClasses.NA), 0.0)
-        img_t = self._normalize(img_t).as_subclass(torch.Tensor).contiguous()
+        # Preserve genuine SAR == 0 pixels based only on input intensity (no ground-truth mask leakage).
+        zero_mask = image == 0.0
+        img_t = self._photometric_transforms(image)
+        img_t = img_t.masked_fill(zero_mask, 0.0)
+        img_t = ((img_t - mean) / std).as_subclass(torch.Tensor).contiguous()
+        mask_t = mask.as_subclass(torch.Tensor).contiguous()
         return img_t, mask_t
 
-    def _apply_eval_transforms(self, image: tv_tensors.Image, mask: tv_tensors.Mask) -> tuple[torch.Tensor, torch.Tensor]:
-        """Scale and z-score normalize a full unpadded scene for sliding-window evaluation."""
-        img_t = self._normalize(self._to_float(image)).as_subclass(torch.Tensor)
+    def _apply_eval_transforms(
+        self,
+        image: tv_tensors.Image,
+        mask: tv_tensors.Mask,
+        mean: float,
+        std: float,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Apply per-scene z-score normalization to a full unpadded scene for sliding-window evaluation."""
+        img_t = ((image - mean) / std).as_subclass(torch.Tensor).contiguous()
         mask_t = mask.as_subclass(torch.Tensor)
         return img_t, mask_t
 
@@ -132,9 +172,12 @@ class GlacierDataset(Dataset):
             sar_arr = np.array(sar_img.convert("L"), dtype=np.uint8)
             mask_arr = np.array(mask_img.convert("L"), dtype=np.uint8)
 
-        image = tv_tensors.Image(torch.from_numpy(sar_arr).unsqueeze(0))
+        sar_float = self._to_float(torch.from_numpy(sar_arr).unsqueeze(0))
+        mean, std = self._scene_stats(sar_float)
+
+        image = tv_tensors.Image(sar_float)
         mask = tv_tensors.Mask(torch.from_numpy(GlacierClasses.to_class_indices(mask_arr)))
 
         if self._split == "train":
-            return self._apply_train_transforms(image, mask)
-        return self._apply_eval_transforms(image, mask)
+            return self._apply_train_transforms(image, mask, mean, std)
+        return self._apply_eval_transforms(image, mask, mean, std)

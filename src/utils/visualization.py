@@ -499,7 +499,7 @@ def plot_predictions(
     device: torch.device,
     max_samples: int | None = 50,
     tile_size: int | None = None,
-    pad_value: float = 0.0,
+    pad_value: float | None = None,
 ) -> None:
     """
     Interactive notebook visualizer comparing SAR inputs, ground-truth zone masks,
@@ -527,7 +527,10 @@ def plot_predictions(
         gt_np = mask.cpu().numpy()
         pixel_acc = float((pred == gt_np).mean())
 
-        fig, axs = plt.subplots(1, 3, figsize=(12, 4))
+        h, w = sar_np.shape
+        panel_w = 4.5
+        panel_h = max(2.8, panel_w * (h / w))
+        fig, axs = plt.subplots(1, 3, figsize=(panel_w * 3, panel_h + 0.8))
         axs[0].imshow(sar_np, cmap="gray")
         axs[0].set_title("SAR Input")
 
@@ -541,8 +544,8 @@ def plot_predictions(
         for ax in axs:
             ax.axis("off")
 
-        fig.suptitle(f"Scene {idx} | Pixel Accuracy: {pixel_acc:.1%}", y=0.04)
-        fig.tight_layout()
+        fig.suptitle(f"Scene {idx} | Pixel Accuracy: {pixel_acc:.1%}", fontsize=12)
+        fig.tight_layout(rect=(0.0, 0.0, 1.0, 0.93))
         plt.show()
 
     interact(show, idx=IntSlider(min=0, max=num_samples - 1, description="Tile"))

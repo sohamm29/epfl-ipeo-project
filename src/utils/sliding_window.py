@@ -20,20 +20,21 @@ def predict_sliding_window(
     image: torch.Tensor,
     tile_size: int,
     stride: int | None = None,
-    pad_value: float = 0.0,
+    pad_value: float | None = None,
     batch_size: int = 16,
 ) -> torch.Tensor:
     """
     Run overlapping sliding-window inference with 2D Gaussian blending on a ``(1, C, H, W)`` scene.
 
     Scenes with ``H >= tile_size`` and ``W >= tile_size`` require zero padding; smaller scenes are
-    temporarily padded with ``pad_value`` and cropped back to exact ``(H, W)``.
+    temporarily padded with ``pad_value`` (defaulting to the scene minimum) and cropped back to exact ``(H, W)``.
     """
     step = tile_size // 2 if stride is None else stride
     _, _, orig_h, orig_w = image.shape
     pad_h = max(0, tile_size - orig_h)
     pad_w = max(0, tile_size - orig_w)
-    padded = F.pad(image, (0, pad_w, 0, pad_h), value=pad_value) if (pad_h or pad_w) else image
+    fill_val = float(image.amin()) if pad_value is None else pad_value
+    padded = F.pad(image, (0, pad_w, 0, pad_h), value=fill_val) if (pad_h or pad_w) else image
     _, _, h, w = padded.shape
 
     coords = [(top, left) for top in _window_starts(h, tile_size, step) for left in _window_starts(w, tile_size, step)]

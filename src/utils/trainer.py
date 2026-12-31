@@ -52,7 +52,7 @@ def evaluate(
     class_names: list[str] | None = None,
     ignore_index: int | None = None,
     tile_size: int | None = None,
-    pad_value: float = 0.0,
+    pad_value: float | None = None,
     eval_batch_size: int = 16,
     desc: str = "Val",
 ) -> tuple[float, dict[str, Any]]:
@@ -109,7 +109,7 @@ def train_model(
     class_names: list[str] | None = None,
     ignore_index: int | None = None,
     tile_size: int | None = None,
-    pad_value: float = 0.0,
+    pad_value: float | None = None,
     eval_batch_size: int = 16,
     checkpoint_path: str | Path | None = None,
     resume: bool = True,
