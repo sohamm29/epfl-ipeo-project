@@ -19,7 +19,5 @@ training:
   learning_rate: 0.001
   weight_decay: 0.0001
   min_learning_rate: 0.00001
-  lr_factor: 0.5
-  lr_patience: 3
   checkpoint_base_path: checkpoints/base_unet_512_best.pt
   checkpoint_fine_tuned_path: checkpoints/fine_tuned_unet_best.pt
