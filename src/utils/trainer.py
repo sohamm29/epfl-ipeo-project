@@ -12,7 +12,6 @@ from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
-
 from utils.checkpoints import CheckpointManager
 from utils.metrics import SegmentationMetrics
 from utils.sliding_window import predict_sliding_window
