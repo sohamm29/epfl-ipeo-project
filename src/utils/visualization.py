@@ -594,34 +594,79 @@ def plot_training_crops(
     return fig
 
 
-def plot_learning_rate_search(histories: dict[float, dict[str, list[float]]], show: bool = True) -> Figure | None:
+def plot_finetuning_runs(
+    histories: dict[str, dict[str, list[float]]], selected: str, num_cols: int = 2, show: bool = True
+) -> Figure | None:
     """
-    Plot training vs. validation loss for each learning rate, one panel per run on a shared loss axis.
+    Plot training vs. validation loss for each fine-tuning run, one panel per run on a shared loss axis.
 
-    ``histories`` maps each learning rate to the history returned by ``train_model``. Each panel marks the
-    epoch with the lowest validation loss, and the run with the lowest one overall is labelled as selected.
+    ``histories`` maps each run name to the history returned by ``train_model``. Each panel marks the
+    validation loss of the last epoch, which is the value the runs are compared on.
     """
-    best_lr = min(histories, key=lambda lr: min(histories[lr]["val_loss"]))
-    fig, axs = plt.subplots(1, len(histories), figsize=(4.5 * len(histories), 4.5), sharey=True, squeeze=False)
+    num_rows = -(-len(histories) // num_cols)
+    fig, axs = plt.subplots(num_rows, num_cols, figsize=(5.5 * num_cols, 3.8 * num_rows), sharex=True, sharey=True, squeeze=False)
 
-    for ax, (lr, history) in zip(axs[0], histories.items(), strict=True):
+    for ax, (name, history) in zip(axs.flat, histories.items(), strict=False):
         epochs = np.arange(1, len(history["train_loss"]) + 1)
-        best_idx = int(np.argmin(history["val_loss"]))
-        best_val_loss = history["val_loss"][best_idx]
+        last_val_loss = history["val_loss"][-1]
 
         ax.plot(epochs, history["train_loss"], linewidth=2, label="Train Loss")
         ax.plot(epochs, history["val_loss"], linewidth=2, linestyle="--", label="Val Loss")
-        ax.scatter(best_idx + 1, best_val_loss, s=60, color="crimson", edgecolor="white", zorder=3, label="Lowest Val Loss")
+        ax.scatter(epochs[-1], last_val_loss, s=60, color="crimson", edgecolor="white", zorder=3, label="Last-epoch Val Loss")
 
-        selected = " (selected)" if lr == best_lr else ""
-        ax.set_title(f"Learning rate {lr:g}{selected}\nlowest val loss {best_val_loss:.4f} at epoch {best_idx + 1}", fontsize=11)
-        ax.set_xlabel("Epoch")
+        ax.set_title(f"{name}{' (selected)' if name == selected else ''}\nlast val loss {last_val_loss:.4f}", fontsize=11)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True))
         ax.grid(linestyle="--", alpha=0.4)
 
-    axs[0, 0].set_ylabel("Loss (0.5 CE + 0.5 Dice)")
+    for ax in axs[-1]:
+        ax.set_xlabel("Epoch")
+    for ax in axs[:, 0]:
+        ax.set_ylabel("Loss (0.5 CE + 0.5 Dice)")
+    for ax in axs.flat[len(histories) :]:
+        ax.set_visible(False)
     handles, labels = axs[0, 0].get_legend_handles_labels()
     fig.legend(handles, labels, loc="lower center", ncol=len(labels))
+    fig.tight_layout(rect=(0, 0.05, 1, 1))
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
+def plot_finetuning_scores(
+    scores: dict[str, dict[str, dict[str, Any]]], reference: str | None = None, show: bool = True
+) -> Figure | None:
+    """
+    Plot the glacier IoU of several models side by side, for each group of scenes.
+
+    ``scores[model][group]`` is the metrics dict returned by ``evaluate``. The model named ``reference`` is
+    drawn as a dashed line over each group instead of a bar.
+    """
+    models = [name for name in scores if name != reference]
+    groups = list(scores[models[0]])
+    colors = ["#b8bec6", "#86b6ef", "#1c5cab"]  # neutral for the baseline, then light to dark for newer versions
+    width = 0.8 / len(models)
+
+    fig, ax = plt.subplots(figsize=(9, 4.5))
+    for k, name in enumerate(models):
+        values = [scores[name][group]["iou_per_class"]["GLACIER"] for group in groups]
+        positions = np.arange(len(groups)) - 0.4 + width * (k + 0.5)
+        bars = ax.bar(positions, values, width=width * 0.94, color=colors[k % len(colors)], label=name)
+        ax.bar_label(bars, fmt="%.3f", padding=2, fontsize=10)
+    if reference is not None:
+        for x, group in enumerate(groups):
+            value = scores[reference][group]["iou_per_class"]["GLACIER"]
+            label = reference if x == 0 else None
+            ax.hlines(value, x - 0.42, x + 0.42, color="#333333", linestyle="--", linewidth=1.5, label=label)
+            ax.text(x + 0.42, value + 0.012, f"{value:.3f}", ha="right", fontsize=10)
+
+    ax.set_xticks(range(len(groups)), groups)
+    ax.set_ylim(0, 1)
+    ax.set_ylabel("Glacier IoU")
+    ax.set_axisbelow(True)
+    ax.grid(axis="y", alpha=0.3)
+    ax.spines[["top", "right"]].set_visible(False)
+    fig.legend(loc="lower center", ncol=len(scores), frameon=False)
     fig.tight_layout(rect=(0, 0.07, 1, 1))
     if show:
         plt.show()
