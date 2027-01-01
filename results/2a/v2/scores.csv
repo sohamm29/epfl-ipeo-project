@@ -1,0 +1,13 @@
+model,scenes,glacier_iou,glacier_f1,glacier_precision,miou_4_classes
+Baseline,Overall,0.571,0.727,0.638,0.519
+Baseline,Columbia,0.564,0.721,0.623,0.485
+Baseline,Mapple,0.649,0.787,0.825,0.719
+Fine-tuned v1,Overall,0.646,0.785,0.777,0.536
+Fine-tuned v1,Columbia,0.643,0.783,0.782,0.521
+Fine-tuned v1,Mapple,0.662,0.797,0.741,0.607
+Fine-tuned v2,Overall,0.669,0.802,0.815,0.647
+Fine-tuned v2,Columbia,0.664,0.798,0.816,0.642
+Fine-tuned v2,Mapple,0.711,0.831,0.810,0.684
+Copy last mask,Overall,0.889,0.941,0.905,0.685
+Copy last mask,Columbia,0.890,0.942,0.906,0.691
+Copy last mask,Mapple,0.885,0.939,0.900,0.621
