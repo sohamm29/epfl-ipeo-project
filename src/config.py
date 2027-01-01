@@ -16,7 +16,7 @@ class RuntimeConfig:
 
 @dataclass(frozen=True)
 class GlacierDatasetConfig:
-    """Dataset cropping, splitting, and DataLoader parameters."""
+    """Dataset cropping, splitting, normalization, and DataLoader parameters."""
 
     tile_size: int
     crops_per_scene: int
@@ -24,6 +24,8 @@ class GlacierDatasetConfig:
     seed: int
     batch_size: int
     num_workers: int
+    mean: float
+    std_dev: float
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class TrainingConfig:
     epochs: int
     learning_rate: float
     weight_decay: float
+    max_grad_norm: float
     min_learning_rate: float
     lr_factor: float
     lr_patience: int

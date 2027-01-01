@@ -1,0 +1,82 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[numbers]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+% ---------- Title page ----------
+\begin{titlepage}
+\centering
+\includegraphics[width=5cm]{epfl-logo.pdf}\par
+\vspace{4cm}
+{\large ENV-540 Image Processing for Earth Observation\par}
+\vspace{1cm}
+{\LARGE\bfseries Monitoring the evolution of glacier surface\\[4pt] from SAR imagery\par}
+\vspace{2cm}
+{\large Group 15\par}
+\vspace{0.4cm}
+{\large Soham Malhotra\\ Edouard Egger\\ Iustinian-Alexandru Lungu\par}
+\vspace{2cm}
+{\large Prof. Devis Tuia\par}
+\vfill
+{\large Fall semester 2026\par}
+\end{titlepage}
+
+% ---------- Report ----------
+% The text under each title is what the course asks for. Replace it with your own.
+
+\section{Introduction}
+\subsection{Topic and challenges}
+Asked: the topic and its challenges.
+
+\subsection{Literature review}
+Asked: a short literature review.
+
+\section{Data}
+Not graded for the deep learning topics, so keep it short.
+
+\section{Methods}
+Graded (5 points): relevant choice of methods, several methods compared, decisions justified. A flowchart is expected.
+
+\subsection{Baseline model}
+\subsection{Fine-tuning on the first year of data}
+\subsection{Sensor-discriminative loss}
+\subsection{Glacier area and trend estimation}
+
+\section{Results}
+Graded (3 points): several relevant metrics on the train and validation splits, and computational complexity (training time, inference time). A few maps are expected.
+
+\subsection{Baseline}
+Asked: IoU of the glacier class on the test set.
+
+\subsection{Comparison of the models}
+Asked: baseline against the extensions. With fine-tuning, score only the images taken after the first year.
+
+\subsection{Glacier area over time}
+Asked: area of Columbia and Mapple over the years, trends with uncertainty, relative error against the ground truth, and errors per sensor.
+
+\subsection{Computational cost}
+
+\section{Discussion}
+Graded (2 points, for the whole report): clear writing, readable and complete graphics (e.g.\ axis titles), results analysed, discussion in terms of scientific output, limitations clearly discussed.
+
+\subsection{Reliability for monitoring glacier change}
+Asked: say clearly if any of the models is reliable for this. A well-argued negative result is acceptable.
+
+\subsection{Limitations}
+
+\section{Conclusion}
+
+\nocite{*} % lists every reference, cited or not: delete this line once you cite them
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

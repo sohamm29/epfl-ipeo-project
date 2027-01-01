@@ -2,6 +2,7 @@
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 
 class DoubleConv(nn.Module):
@@ -15,10 +16,10 @@ class DoubleConv(nn.Module):
                 in_channels, out_channels, kernel_size=3, padding=1, bias=False
             ),  # no bias term as normalization right after, redundant
             nn.GroupNorm(8, out_channels),
-            nn.LeakyReLU(inplace=True),
+            nn.LeakyReLU(0.1, inplace=True),
             nn.Conv2d(out_channels, out_channels, kernel_size=3, padding=1, bias=False),
             nn.GroupNorm(8, out_channels),
-            nn.LeakyReLU(inplace=True),
+            nn.LeakyReLU(0.1, inplace=True),
         ]
         if dropout > 0.0:
             layers.append(nn.Dropout2d(p=dropout))
@@ -30,42 +31,52 @@ class DoubleConv(nn.Module):
 
 
 class ASPP(nn.Module):
-    """Atrous Spatial Pyramid Pooling bottleneck with parallel dilated 3x3 convolutions."""
+    """Atrous Spatial Pyramid Pooling bottleneck with parallel dilated 3x3 branches and global pooling."""
 
     def __init__(
         self,
         in_channels: int,
         out_channels: int,
-        dilations: tuple[int, ...] = (1, 2, 4, 8),
+        dilations: tuple[int, ...] = (1, 2, 4),
         dropout: float = 0.0,
     ) -> None:
-        """Initialize parallel dilated branches and 1x1 fusion projection."""
+        """Initialize parallel dilated branches, global average pooling branch, and 1x1 fusion projection."""
         super().__init__()
-        branch_channels = out_channels // len(dilations)  # how many out_channels assigned to each branch of dilated conv2d blocks
+        num_branches = len(dilations) + 1
+        branch_channels = out_channels // num_branches
         self.branches = nn.ModuleList(
             [
                 nn.Sequential(
                     nn.Conv2d(in_channels, branch_channels, kernel_size=3, padding=d, dilation=d, bias=False),
                     nn.GroupNorm(8, branch_channels),
-                    nn.LeakyReLU(inplace=True),
+                    nn.LeakyReLU(0.1, inplace=True),
                 )
                 for d in dilations
             ]
         )
+        self.global_pool = nn.Sequential(
+            nn.AdaptiveAvgPool2d(1),
+            nn.Conv2d(in_channels, branch_channels, kernel_size=1, bias=False),
+            nn.GroupNorm(8, branch_channels),
+            nn.LeakyReLU(0.1, inplace=True),
+        )
         proj: list[nn.Module] = [
             nn.Conv2d(
-                branch_channels * len(dilations), out_channels, kernel_size=1, bias=False
+                branch_channels * num_branches, out_channels, kernel_size=1, bias=False
             ),  # combine all branches into out_channels size
             nn.GroupNorm(8, out_channels),
-            nn.LeakyReLU(inplace=True),
+            nn.LeakyReLU(0.1, inplace=True),
         ]
         if dropout > 0.0:
             proj.append(nn.Dropout2d(p=dropout))
         self.project = nn.Sequential(*proj)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Run parallel dilated convolutions and fuse across scales."""
-        return self.project(torch.cat([branch(x) for branch in self.branches], dim=1))
+        """Run parallel dilated convolutions plus global pooling and fuse across scales."""
+        pooled = F.interpolate(self.global_pool(x), size=x.shape[-2:], mode="bilinear", align_corners=False)
+        feats = [branch(x) for branch in self.branches]
+        feats.append(pooled)
+        return self.project(torch.cat(feats, dim=1))
 
 
 class BaseUNet(nn.Module):

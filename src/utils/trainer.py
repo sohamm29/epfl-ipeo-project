@@ -115,6 +115,7 @@ def train_model(
     resume: bool = True,
     early_stopping_patience: int | None = None,
     min_delta: float = 0.0,
+    max_grad_norm: float | None = None,
 ) -> dict[str, list[float]]:
     """
     Run a plain PyTorch train/validation loop with tqdm progress bars, observability logging,
@@ -178,6 +179,8 @@ def train_model(
             logits = model(images)
             loss = criterion(logits, masks)
             loss.backward()
+            if max_grad_norm is not None:
+                nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
             optimizer.step()
 
             batch_size = images.size(0)
