@@ -64,8 +64,10 @@ def evaluate(
     """
     model.eval()
     metrics = SegmentationMetrics(num_classes=num_classes, class_names=class_names, ignore_index=ignore_index)
+    use_cuda = device.type == "cuda"
     total_loss = 0.0
     total_samples = 0
+    total_infer_time_s = 0.0
 
     with torch.no_grad():
         bar = tqdm(loader, desc=desc, leave=False)
@@ -73,6 +75,9 @@ def evaluate(
             images = images.to(device, non_blocking=True)
             masks = masks.to(device, non_blocking=True)
 
+            if use_cuda:
+                torch.cuda.synchronize(device)
+            infer_start = time.perf_counter()
             if tile_size is not None:
                 logits = predict_sliding_window(
                     model=model,
@@ -83,6 +88,9 @@ def evaluate(
                 )
             else:
                 logits = model(images)
+            if use_cuda:
+                torch.cuda.synchronize(device)
+            total_infer_time_s += time.perf_counter() - infer_start
 
             loss = criterion(logits, masks)
 
@@ -93,7 +101,10 @@ def evaluate(
             bar.set_postfix(loss=f"{loss.item():.4f}")
 
     avg_loss = total_loss / max(total_samples, 1)
-    return avg_loss, metrics.compute()
+    result = metrics.compute()
+    result["inference_time_s"] = total_infer_time_s
+    result["inference_time_ms_per_scene"] = (total_infer_time_s / max(total_samples, 1)) * 1000.0
+    return avg_loss, result
 
 
 def train_model(

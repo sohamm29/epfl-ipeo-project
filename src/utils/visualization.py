@@ -15,6 +15,27 @@ from utils.data_types import GlacierClasses, RadarBand
 from utils.sliding_window import predict_sliding_window
 
 
+def _finalize_figure(
+    fig: Figure,
+    show: bool,
+    save_path: str | Path | None = None,
+    tight_rect: tuple[float, float, float, float] | None = None,
+) -> Figure | None:
+    """Apply tight layout, optionally save the figure as a PNG, and show or close/return it."""
+    if tight_rect is not None:
+        fig.tight_layout(rect=tight_rect)
+    else:
+        fig.tight_layout()
+    if save_path is not None:
+        out_path = Path(save_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out_path, dpi=200, bbox_inches="tight")
+    if show:
+        plt.show()
+        return None
+    return fig
+
+
 def _get_date(filename: Path) -> datetime | None:
     """Extract the date from filename e.g. SI_2014-12-22_TSX_20_2_125.png."""
     match = re.search(r"\d{4}-\d{2}-\d{2}", filename.name)
@@ -56,7 +77,11 @@ def view_glacier(glacier_name: str, images_path: Path, ground_truth_path: Path) 
     interact(show, idx=IntSlider(min=0, max=len(images_list) - 1, description="Image"))
 
 
-def plot_general_dataset_metrics(glacier_stats: dict[str, Any], show: bool = True) -> Figure | None:
+def plot_general_dataset_metrics(
+    glacier_stats: dict[str, Any],
+    show: bool = True,
+    save_path: str | Path | None = None,
+) -> Figure | None:
     """
     Plot image counts, image dimensions, and yearly acquisition distribution across glaciers.
     """
@@ -101,14 +126,14 @@ def plot_general_dataset_metrics(glacier_stats: dict[str, Any], show: bool = Tru
     axs[1].legend(title="Glacier", fontsize=8)
     axs[1].grid(axis="y", linestyle="--", alpha=0.4)
 
-    fig.tight_layout()
-    if show:
-        plt.show()
-        return None
-    return fig
+    return _finalize_figure(fig, show=show, save_path=save_path)
 
 
-def plot_glacier_intensity_stats(intensity_stats: dict[str, Any], show: bool = True) -> Figure | None:
+def plot_glacier_intensity_stats(
+    intensity_stats: dict[str, Any],
+    show: bool = True,
+    save_path: str | Path | None = None,
+) -> Figure | None:
     """
     Plot per-glacier SAR pixel mean ± std_dev alongside the macro average across glaciers.
     """
@@ -172,14 +197,14 @@ def plot_glacier_intensity_stats(intensity_stats: dict[str, Any], show: bool = T
     ax.legend(loc="lower right", fontsize=8.5)
     ax.grid(axis="y", linestyle="--", alpha=0.4)
 
-    fig.tight_layout()
-    if show:
-        plt.show()
-        return None
-    return fig
+    return _finalize_figure(fig, show=show, save_path=save_path)
 
 
-def plot_class_distribution(imbalance_stats: dict[str, Any], show: bool = True) -> Figure | None:
+def plot_class_distribution(
+    imbalance_stats: dict[str, Any],
+    show: bool = True,
+    save_path: str | Path | None = None,
+) -> Figure | None:
     """
     Plot overall class balance and per-glacier class proportions using GlacierClasses colors.
     """
@@ -244,14 +269,14 @@ def plot_class_distribution(imbalance_stats: dict[str, Any], show: bool = True) 
     axs[1].legend(title="Class", loc="upper right", fontsize=8)
     axs[1].grid(axis="y", linestyle="--", alpha=0.4)
 
-    fig.tight_layout()
-    if show:
-        plt.show()
-        return None
-    return fig
+    return _finalize_figure(fig, show=show, save_path=save_path)
 
 
-def plot_sensor_analysis(sensor_stats: dict[str, Any], show: bool = True) -> Figure | None:
+def plot_sensor_analysis(
+    sensor_stats: dict[str, Any],
+    show: bool = True,
+    save_path: str | Path | None = None,
+) -> Figure | None:
     """
     Plot image counts, SAR pixel intensity mean ± std_dev, and yearly temporal spread per radar band.
     """
@@ -346,14 +371,14 @@ def plot_sensor_analysis(sensor_stats: dict[str, Any], show: bool = True) -> Fig
     axs[2].legend(title="Radar Band", fontsize=8)
     axs[2].grid(axis="y", linestyle="--", alpha=0.4)
 
-    fig.tight_layout()
-    if show:
-        plt.show()
-        return None
-    return fig
+    return _finalize_figure(fig, show=show, save_path=save_path)
 
 
-def plot_satellite_temporal_spread(sensor_stats: dict[str, Any], show: bool = True) -> Figure | None:
+def plot_satellite_temporal_spread(
+    sensor_stats: dict[str, Any],
+    show: bool = True,
+    save_path: str | Path | None = None,
+) -> Figure | None:
     """
     Plot yearly image acquisitions stacked by actual satellite name (e.g. TSX, ENVISAT, S1),
     annotated with each satellite's radar band and total image count in the legend.
@@ -389,61 +414,56 @@ def plot_satellite_temporal_spread(sensor_stats: dict[str, Any], show: bool = Tr
     ax.legend(title="Satellite (Radar Band, Count)", fontsize=8.5)
     ax.grid(axis="y", linestyle="--", alpha=0.4)
 
-    fig.tight_layout()
-    if show:
-        plt.show()
-        return None
-    return fig
+    return _finalize_figure(fig, show=show, save_path=save_path)
 
 
-def plot_training_history(history: dict[str, list[float]], show: bool = True) -> Figure | None:
+def plot_training_history(
+    history: dict[str, list[float]],
+    show: bool = True,
+    save_path: str | Path | None = None,
+) -> Figure | None:
     """
     Plot Training vs. Validation epoch loss (for hyperparameter tuning and elbow detection)
     alongside Validation mIoU, Macro F1, Overall Accuracy, and Macro Precision progression.
     """
     epochs = np.arange(1, len(history["train_loss"]) + 1)
-    best_epoch = int(np.argmin(history["val_loss"])) + 1
-    best_val_loss = history["val_loss"][best_epoch - 1]
+    best_epoch = int(np.argmax(history["val_mean_iou"])) + 1
+    best_val_miou = history["val_mean_iou"][best_epoch - 1]
 
     fig, axs = plt.subplots(1, 2, figsize=(13, 4.5))
 
     # Left panel: training vs. validation loss curve
-    axs[0].plot(epochs, history["train_loss"], marker="o", linewidth=2, label="Train Loss")
-    axs[0].plot(epochs, history["val_loss"], marker="s", linewidth=2, label="Val Loss")
+    axs[0].plot(epochs, history["train_loss"], linewidth=2, label="Train Loss")
+    axs[0].plot(epochs, history["val_loss"], linewidth=2, label="Val Loss")
     axs[0].axvline(
         best_epoch,
         color="crimson",
         linestyle="--",
         alpha=0.7,
-        label=f"Best Val (ep {best_epoch}: {best_val_loss:.4f})",
+        label=f"Best mIoU (ep {best_epoch}: {best_val_miou:.4f})",
     )
     axs[0].set_title("Training vs. Validation Loss")
     axs[0].set_xlabel("Epoch")
-    axs[0].set_ylabel("Weighted Cross-Entropy Loss")
-    axs[0].set_xticks(epochs)
+    axs[0].set_ylabel("Loss (0.5 CE + 0.5 Macro Dice)")
     axs[0].legend(fontsize=8.5)
     axs[0].grid(linestyle="--", alpha=0.4)
 
     # Right panel: validation segmentation metrics
-    axs[1].plot(epochs, history["val_mean_iou"], marker="o", linewidth=2, color="steelblue", label="Val mIoU")
-    axs[1].plot(epochs, history["val_macro_f1"], marker="s", linewidth=2, color="seagreen", label="Val Macro F1")
+    axs[1].plot(epochs, history["val_mean_iou"], linewidth=2, color="steelblue", label="Val mIoU")
+    axs[1].plot(epochs, history["val_macro_f1"], linewidth=2, color="seagreen", label="Val Macro F1")
     if "val_overall_accuracy" in history:
-        axs[1].plot(epochs, history["val_overall_accuracy"], marker="^", linewidth=2, color="darkorange", label="Val OA")
+        axs[1].plot(epochs, history["val_overall_accuracy"], linewidth=2, color="darkorange", label="Val OA")
     if "val_macro_precision" in history:
-        axs[1].plot(epochs, history["val_macro_precision"], marker="d", linewidth=2, color="mediumpurple", label="Val Macro Prec")
+        axs[1].plot(epochs, history["val_macro_precision"], linewidth=2, color="mediumpurple", label="Val Macro Prec")
+    axs[1].axvline(best_epoch, color="crimson", linestyle="--", alpha=0.7)
     axs[1].set_title("Validation Segmentation Metrics")
     axs[1].set_xlabel("Epoch")
     axs[1].set_ylabel("Score")
-    axs[1].set_xticks(epochs)
     axs[1].set_ylim(0, 1.05)
     axs[1].legend(fontsize=8.5)
     axs[1].grid(linestyle="--", alpha=0.4)
 
-    fig.tight_layout()
-    if show:
-        plt.show()
-        return None
-    return fig
+    return _finalize_figure(fig, show=show, save_path=save_path)
 
 
 def plot_confusion_matrix(
@@ -451,6 +471,7 @@ def plot_confusion_matrix(
     class_names: list[str],
     normalize: bool = True,
     show: bool = True,
+    save_path: str | Path | None = None,
 ) -> Figure | None:
     """
     Plot a segmentation confusion matrix heatmap with per-cell percentages (row-normalized) or raw counts.
@@ -486,11 +507,7 @@ def plot_confusion_matrix(
     ax.set_yticks(ticks)
     ax.set_yticklabels(labels)
 
-    fig.tight_layout()
-    if show:
-        plt.show()
-        return None
-    return fig
+    return _finalize_figure(fig, show=show, save_path=save_path)
 
 
 def plot_predictions(
@@ -549,3 +566,61 @@ def plot_predictions(
         plt.show()
 
     interact(show, idx=IntSlider(min=0, max=num_samples - 1, description="Tile"))
+
+
+def save_prediction_examples(
+    model: torch.nn.Module,
+    dataset: Any,
+    device: torch.device,
+    indices: list[int],
+    save_path: str | Path,
+    tile_size: int | None = None,
+    pad_value: float | None = None,
+    show: bool = False,
+) -> Figure | None:
+    """
+    Render a static multi-row grid (SAR Input | Ground Truth | Prediction) for selected scenes
+    and save it to disk for inclusion in the LaTeX report.
+    """
+    model.eval()
+    cmap = GlacierClasses.get_cmap()
+    vmax = len(GlacierClasses) - 1
+    n_rows = len(indices)
+
+    fig, axs = plt.subplots(n_rows, 3, figsize=(13.5, 3.6 * n_rows), squeeze=False)
+    col_titles = ("SAR Input", "Ground Truth", "Model Prediction")
+
+    for row, idx in enumerate(indices):
+        image, mask = dataset[idx]
+        img_batch = image.unsqueeze(0).to(device)
+        with torch.no_grad():
+            if tile_size is not None:
+                logits = predict_sliding_window(model=model, image=img_batch, tile_size=tile_size, pad_value=pad_value)
+            else:
+                logits = model(img_batch)
+            pred = logits.argmax(dim=1).squeeze(0).cpu().numpy()
+
+        sar_np = image.squeeze(0).cpu().numpy()
+        gt_np = mask.cpu().numpy()
+        pixel_acc = float((pred == gt_np).mean())
+        scene_label = dataset._file_pairs[idx][0].stem if hasattr(dataset, "_file_pairs") else f"Scene {idx}"
+
+        axs[row, 0].imshow(sar_np, cmap="gray")
+        axs[row, 1].imshow(gt_np, cmap=cmap, vmin=0, vmax=vmax)
+        axs[row, 2].imshow(pred, cmap=cmap, vmin=0, vmax=vmax)
+
+        axs[row, 0].set_ylabel(f"{scene_label}\n(OA: {pixel_acc:.1%})", fontsize=8.5)
+        for col in range(3):
+            if row == 0:
+                axs[row, col].set_title(col_titles[col], fontsize=10.5)
+            axs[row, col].set_xticks([])
+            axs[row, col].set_yticks([])
+
+    fig.legend(
+        handles=GlacierClasses.legend_handles(),
+        loc="lower center",
+        ncol=len(GlacierClasses),
+        frameon=True,
+        fontsize=9,
+    )
+    return _finalize_figure(fig, show=show, save_path=save_path, tight_rect=(0.0, 0.04, 1.0, 1.0))
