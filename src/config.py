@@ -38,6 +38,11 @@ class TrainingConfig:
     learning_rate: float
     weight_decay: float
     min_learning_rate: float
+    lr_factor: float
+    lr_patience: int
+    lr_cooldown: int
+    early_stopping_patience: int
+    min_delta: float
     checkpoint_base_path: str
     checkpoint_fine_tuned_path: str
 

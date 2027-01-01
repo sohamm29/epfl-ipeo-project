@@ -20,10 +20,11 @@ def _atomic_save(obj: Any, path: Path) -> None:
 class CheckpointManager:
     """Manages atomic best-``val_mIoU`` and latest-epoch checkpoint saving and crash resume."""
 
-    def __init__(self, checkpoint_path: str | Path | None) -> None:
+    def __init__(self, checkpoint_path: str | Path | None, min_delta: float = 0.0) -> None:
         """Resolve best and latest checkpoint paths and ensure the output directory exists."""
         self.best_path: Path | None = Path(checkpoint_path) if checkpoint_path is not None else None
         self.latest_path: Path | None = None
+        self.min_delta: float = min_delta
         self.best_val_miou: float = -1.0
         self.best_epoch: int = 0
 
@@ -75,9 +76,9 @@ class CheckpointManager:
         scheduler: LRScheduler,
         history: dict[str, list[float]],
     ) -> str:
-        """Update best-``val_mIoU`` tracking, atomically write best/latest checkpoints, and return a log tag."""
+        """Update best-``val_mIoU`` (requiring ``> min_delta`` gain), atomically save checkpoints, and return a log tag."""
         saved_tag = ""
-        if val_miou > self.best_val_miou:
+        if val_miou > self.best_val_miou + self.min_delta:
             self.best_val_miou = val_miou
             self.best_epoch = epoch
             if self.best_path is not None:

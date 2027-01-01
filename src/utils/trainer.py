@@ -12,6 +12,7 @@ from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler, ReduceLROnPlateau
 from torch.utils.data import DataLoader
 from tqdm.auto import tqdm
+
 from utils.checkpoints import CheckpointManager
 from utils.metrics import SegmentationMetrics
 from utils.sliding_window import predict_sliding_window
@@ -113,6 +114,8 @@ def train_model(
     eval_batch_size: int = 16,
     checkpoint_path: str | Path | None = None,
     resume: bool = True,
+    early_stopping_patience: int | None = None,
+    min_delta: float = 0.0,
 ) -> dict[str, list[float]]:
     """
     Run a plain PyTorch train/validation loop with tqdm progress bars, observability logging,
@@ -123,7 +126,7 @@ def train_model(
     ``lr``, and ``epoch_time_s``.
     """
     model.to(device)
-    ckpt = CheckpointManager(checkpoint_path)
+    ckpt = CheckpointManager(checkpoint_path, min_delta=min_delta)
 
     history: dict[str, list[float]] = {
         "train_loss": [],
@@ -143,6 +146,12 @@ def train_model(
             start_epoch, history = resumed
             if start_epoch > epochs:
                 logger.info(f"Training already reached target epochs ({start_epoch - 1}/{epochs}); skipping.")
+                return history
+            if early_stopping_patience is not None and (start_epoch - 1) - ckpt.best_epoch >= early_stopping_patience:
+                logger.info(
+                    f"Training already triggered early stopping at epoch {start_epoch - 1}/{epochs} "
+                    f"(best_epoch={ckpt.best_epoch}, best_val_mIoU={ckpt.best_val_miou:.4f}); skipping."
+                )
                 return history
 
     use_cuda = device.type == "cuda"
@@ -225,6 +234,14 @@ def train_model(
             f"val_OA={val_metrics['overall_accuracy']:.4f} | val_Prec={val_metrics['macro_precision']:.4f} | "
             f"time={epoch_time_s:.1f}s ({train_throughput:.1f} tiles/s){saved_tag}"
         )
+
+        if early_stopping_patience is not None and (epoch - ckpt.best_epoch) >= early_stopping_patience:
+            logger.info(
+                f"Early stopping triggered at epoch {epoch}/{epochs} | "
+                f"no val_mIoU gain > {min_delta} for {early_stopping_patience} epochs "
+                f"(best_epoch={ckpt.best_epoch}, best_val_mIoU={ckpt.best_val_miou:.4f})"
+            )
+            break
 
     total_time_s = time.perf_counter() - run_start
     avg_throughput = total_tiles_trained / max(total_train_time_s, 1e-9)
