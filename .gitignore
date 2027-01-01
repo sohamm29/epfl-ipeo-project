@@ -22,6 +22,7 @@ checkpoints.zip
 ## Intermediate documents:
 *.dvi
 *.xdv
+*.synctext.gz
 *-converted-to.*
 # these rules might exclude image files for figures etc.
 # *.ps
