@@ -7,6 +7,8 @@
 \usepackage{amsmath}
 \usepackage{graphicx}
 \usepackage{booktabs}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric}
 \usepackage[numbers]{natbib}
 \usepackage[hidelinks]{hyperref}
 
@@ -31,51 +33,276 @@
 \end{titlepage}
 
 % ---------- Report ----------
-% The text under each title is what the course asks for. Replace it with your own.
 
 \section{Introduction}
+
 \subsection{Topic and challenges}
-Asked: the topic and its challenges.
+Marine- and lake-terminating glaciers are critical indicators of climate warming and major contributors to global sea-level rise through frontal ablation and iceberg calving~\citep{gourmelon2022}. Tracking glacier surface area and calving-front evolution over multi-decadal time spans requires continuous year-round observation in polar and high-latitude regions, where persistent cloud cover and polar night render optical satellite imagery unreliable. Synthetic Aperture Radar (SAR) overcomes both constraints because active microwave pulses penetrate cloud cover and operate independently of solar illumination~\citep{gourmelon2022}.
+
+Automatically segmenting glacier surfaces from multi-mission SAR imagery, however, presents four persistent challenges:
+\begin{enumerate}
+  \item \textbf{Severe geographical domain shift:} Models trained on a small number of glaciers must generalize to unseen fjords with markedly different geometries, rock-outcrop proportions, and calving-front complexity (for example, shifting from single-front Antarctic valleys to multi-branch Alaskan fjords such as Columbia Glacier).
+  \item \textbf{Multi-sensor heterogeneity and train--test sensor mismatch:} Long-term archives combine SAR missions operating at different wavelengths, look angles, and radiometric scales. In the CaFFe benchmark, TanDEM-X (\texttt{TDX}) makes up a large fraction of test acquisitions while never appearing in training, whereas \texttt{RSAT} appears only in training and Sentinel-1 (\texttt{S1}) accounts for just 3.1\% of training scenes but 27.5\% of test scenes.
+  \item \textbf{Backscatter ambiguity and seasonal sea ice:} Open water, sea ice, and dense ice m\'elange span opposite extremes of SAR intensity---from pitch-black specular reflection in open Alaskan water to bright volume/surface scattering in Greenlandic m\'elange that closely mimics crevassed glacier ice~\citep{gourmelon2022}.
+  \item \textbf{Static rock masks and SAR shadows:} Ground-truth rock-outcrop polygons in CaFFe are static per glacier across all acquisition dates despite seasonal snow cover and glacier retreat, and SAR layover/shadow regions appear as zero-valued pixels (\texttt{NA}) that can resemble pitch-black open water~\citep{gourmelon2022}.
+\end{enumerate}
+
+The objective of this project is to build a reproducible deep-learning pipeline for 4-class SAR zone segmentation (\texttt{NA}, \texttt{ROCK}, \texttt{GLACIER}, \texttt{OCEAN}), explore targeted extensions (first-year glacier fine-tuning and sensor-discriminative learning), and critically evaluate whether predicted glacier masks are reliable enough to quantify multi-year glacier surface area trends on the unseen Columbia (\texttt{COL}) and \texttt{Mapple} test glaciers.
 
 \subsection{Literature review}
-Asked: a short literature review.
+Deep convolutional encoder--decoder architectures---especially U-Net~\citep{ronneberger2015} and multi-scale Atrous Spatial Pyramid Pooling (ASPP) bottlenecks popularized by DeepLabv3~\citep{chen2017}---form the backbone of modern semantic segmentation for Earth observation and medical imagery. In the glacier calving-front domain, \citet{gourmelon2022} introduced the multi-mission CaFFe benchmark dataset together with two U-Net+ASPP baselines: a direct binary calving-front segmentation network and a 4-class zone segmentation network. They showed that zone segmentation yields lower mean distance error than direct front segmentation on out-of-sample glaciers (achieving 69.7\% test mIoU across all four zones: 90.9\% \texttt{NA}, 53.5\% \texttt{ROCK}, 68.5\% \texttt{GLACIER}, and 66.0\% \texttt{OCEAN}), while highlighting large performance gaps between simple single-front glaciers (\texttt{Mapple}) and complex multi-front glaciers (\texttt{COL}), as well as between summer and winter sea-ice conditions~\citep{gourmelon2022}.
+
+To mitigate domain shift when limited target-domain labels are available, fine-tuning pretrained convolutional networks has consistently been shown to outperform training from scratch and adapt feature hierarchies efficiently under small sample budgets~\citep{tajbakhsh2016}. For inference on large geospatial rasters of variable extent, overlapping sliding-window prediction with 2D Gaussian importance weighting~\citep{isensee2021}---also adopted by \citet{gourmelon2022}---suppresses tile-boundary stitching artifacts while preserving native physical pixel resolution.
 
 \section{Data}
-Not graded for the deep learning topics, so keep it short.
+We use the preprocessed 20\,m-resolution CaFFe dataset derived from \citet{gourmelon2022}, consisting of 678 single-channel grayscale SAR scenes paired with 4-class zone masks (558 training scenes across 5 glaciers: \texttt{DBE}, \texttt{JAC}, \texttt{Jorum}, \texttt{SI}, \texttt{Crane}; and 120 out-of-sample test scenes across 2 unseen glaciers: \texttt{COL} in Alaska and \texttt{Mapple} on the Antarctic Peninsula, spanning 1995--2020). Spatial extents vary widely at the shared 20\,m/pixel scale, from $405 \times 382$ (\texttt{Mapple}) to $702 \times 1492$ (\texttt{COL}) and $1187 \times 922$ (\texttt{Crane}). Raw mask values $\{0, 64, 127, 254\}$ map to contiguous class indices $\{0: \texttt{NA},\; 1: \texttt{ROCK},\; 2: \texttt{GLACIER},\; 3: \texttt{OCEAN}\}$. Because each scene is a single-channel SAR intensity image, dimensionality reduction such as PCA is unnecessary.
+
+Exploratory analysis (Figures~\ref{fig:dataset-overview}--\ref{fig:sensor-analysis}) reveals three structural properties that shape our modeling choices:
+\begin{itemize}
+  \item \textbf{Class and glacier imbalance:} Across the 4 training glaciers (excluding validation glacier \texttt{Crane}), \texttt{GLACIER} accounts for 59.2\% of pixels while \texttt{ROCK} accounts for only 10.6\% (and \texttt{NA} 8.7\%). By contrast, the unseen test glaciers are far more rock-heavy (\texttt{COL}: 36.5\% \texttt{ROCK}, 7.1\% \texttt{OCEAN}; \texttt{Mapple}: 29.1\% \texttt{ROCK}, 16.4\% \texttt{OCEAN}). Within training, \texttt{JAC} alone represents 32.5\% of scenes (all \texttt{TSX}, bright ice m\'elange).
+  \item \textbf{Cross-glacier radiometric shifts:} Mean scene intensity ranges from 0.232 on \texttt{COL} and 0.237 on \texttt{Mapple} (with pitch-black open water: \texttt{COL} \texttt{OCEAN} raw median $= 0.03$, 17.9\% at $\text{SAR}=0$) up to 0.408 on \texttt{JAC} (where m\'elange-filled \texttt{OCEAN} has raw mean $0.496$, brighter than \texttt{GLACIER} at $0.381$).
+  \item \textbf{Physical radar band grouping:} Rather than encoding 7 sparse mission IDs (\texttt{TSX}, \texttt{TDX}, \texttt{ERS}, \texttt{ENVISAT}, \texttt{RSAT}, \texttt{S1}, \texttt{PALSAR}) that do not fully overlap between train and test, we map sensors to their 3 physical radar frequency bands: \textbf{X-band} ($\sim 3.1$\,cm: \texttt{TSX}/\texttt{TDX}), \textbf{C-band} ($\sim 5.6$\,cm: \texttt{ERS}/\texttt{ENVISAT}/\texttt{RSAT}/\texttt{S1}), and \textbf{L-band} ($\sim 23.6$\,cm: \texttt{PALSAR}), capturing physical wavelength differences in snow penetration and roughness sensitivity.
+\end{itemize}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/dataset_general_metrics.png}
+  \caption{Number of acquisitions, spatial dimensions, and yearly temporal distribution per glacier across the training split.}
+  \label{fig:dataset-overview}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.92\linewidth]{figures/class_distribution.png}
+  \caption{Overall pixel-level class distribution (with inverse-frequency weights) and per-glacier class composition across the training set.}
+  \label{fig:class-distribution}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/sensor_analysis.png}
+  \caption{Distribution of acquisitions, normalized SAR intensity ($\mu \pm \sigma$), and temporal coverage grouped by physical radar frequency band (X-, C-, and L-band).}
+  \label{fig:sensor-analysis}
+\end{figure}
 
 \section{Methods}
-Graded (5 points): relevant choice of methods, several methods compared, decisions justified. A flowchart is expected.
+Figure~\ref{fig:pipeline} summarizes our end-to-end training, evaluation, and area-estimation workflow.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[
+    node distance=0.55cm and 0.6cm,
+    box/.style={rectangle, draw=black!75, rounded corners=3pt, fill=blue!6, align=center, font=\footnotesize, minimum height=0.9cm, inner sep=5pt},
+    branch/.style={rectangle, draw=black!75, rounded corners=3pt, fill=orange!10, align=center, font=\footnotesize, minimum height=0.9cm, inner sep=5pt},
+    outbox/.style={rectangle, draw=black!75, rounded corners=3pt, fill=green!8, align=center, font=\footnotesize, minimum height=0.9cm, inner sep=5pt},
+    arrow/.style={-{Stealth[length=2.2mm]}, thick, draw=black!75}
+  ]
+    \node[box] (data) {CaFFe 20\,m SAR\\(558 train, 120 test)};
+    \node[box, right=of data] (split) {LOGO Split\\Train: 4 glaciers (489)\\Val: \texttt{Crane} (69)};
+    \node[box, right=of split] (prep) {$256^2$ Random Crops\\Damped Sampler + Aug.\\Global Z-Score ($\text{SAR}{=}0$ kept)};
+    \node[box, below=0.8cm of prep] (base) {\textbf{Baseline}\\BaseUNet + ASPP\\(GroupNorm, Dice+CE)};
+    \node[branch, left=0.8cm of base] (ft) {\textbf{Extension A}\\1st-Year Fine-Tuning\\(\texttt{COL} \& \texttt{Mapple})};
+    \node[branch, right=0.8cm of base] (sd) {\textbf{Extension B}\\Sensor-Discriminative\\Auxiliary Loss};
+    \node[outbox, below=0.85cm of base] (infer) {Gaussian Sliding-Window Inference ($256^2$, stride 128)\\Unpadded Full Scenes $\rightarrow$ mIoU, F1, Prec, Inference Time};
+    \node[outbox, below=0.65cm of infer] (area) {Valid-Mask Glacier Area Estimation (20\,m/px)\\Multi-Year Trends, Uncertainty \& Per-Sensor Error};
+
+    \draw[arrow] (data) -- (split);
+    \draw[arrow] (split) -- (prep);
+    \draw[arrow] (prep) -- (base);
+    \draw[arrow] (base) -- (ft);
+    \draw[arrow] (base) -- (sd);
+    \draw[arrow] (base) -- (infer);
+    \draw[arrow] (ft) |- (infer);
+    \draw[arrow] (sd) |- (infer);
+    \draw[arrow] (infer) -- (area);
+  \end{tikzpicture}
+  \caption{End-to-end glacier segmentation and surface-area monitoring pipeline.}
+  \label{fig:pipeline}
+\end{figure}
 
 \subsection{Baseline model}
+Our baseline builds directly on the U-Net+ASPP zone segmentation framework of \citet{gourmelon2022}, while introducing targeted adaptations for out-of-sample generalization and clean experimental evaluation:
+
+\paragraph{Validation split and balanced sampling.}
+Whereas \citet{gourmelon2022} used a random 90/10 in-sample split across all five training glaciers, we adopt a \textbf{leave-one-glacier-out (LOGO)} split holding out the entire \texttt{Crane} glacier (69 scenes, 12.4\%) for validation and training on the remaining four glaciers (\texttt{DBE}, \texttt{JAC}, \texttt{Jorum}, \texttt{SI}; 489 scenes). Holding out \texttt{Crane} eliminates temporal leakage of static fjord geometry between train and validation while remaining the smallest hold-out split that retains all 6 training sensors (crucially keeping all 15 \texttt{S1} scenes on \texttt{Jorum}). To counter strong glacier and sensor skew (\texttt{JAC} = 32.5\%, \texttt{TSX} = 56.9\%, \texttt{S1} = 3.1\%), we apply a square-root damped joint weight in PyTorch's \texttt{WeightedRandomSampler}:
+\begin{equation}
+  w_i = \frac{1}{\sqrt{N_{\text{glacier}(i)} \cdot N_{\text{sensor}(i)}}}.
+\end{equation}
+This reduces \texttt{JAC} share from 32.5\% to 17.0\% and \texttt{TSX} from 56.9\% to 32.8\% while boosting \texttt{S1} from 3.1\% to 9.9\% and \texttt{PALSAR} from 6.7\% to 12.0\% without aggressively over-repeating the 15 \texttt{S1} scenes.
+
+\paragraph{Patch extraction, augmentation, and normalization.}
+Following \citet{gourmelon2022}, we preserve native 20\,m pixel resolution via $256 \times 256$ patches and global training-set z-score normalization, rather than resizing. Instead of fixed non-overlapping padded grids~\citep{gourmelon2022}, we sample 8 random $256 \times 256$ crops per scene per epoch (3,912 samples/epoch, batch size 16) with zero border padding, since every scene in the dataset exceeds $256 \times 256$. Training crops undergo random horizontal/vertical flips ($p=0.5$), exact $90^\circ$ rotations, mild brightness/contrast jitter ($\pm 15\%$, $p=0.1$, matching the $p=0.1$ brightness probability of \citet{gourmelon2022}), and Gaussian noise ($\sigma=0.05$, $p=0.5$). Crucially, genuine $\text{SAR}=0$ pixels (identified solely from input intensity, with zero ground-truth mask leakage) are restored to $0.0$ after photometric noise before applying global z-score normalization ($\mu = 0.300$, $\sigma = 0.290$, computed strictly over the 4 training glaciers), anchoring $\text{SAR}=0$ consistently at $z = -1.034$ across train and test.
+
+\paragraph{Architecture, loss, and optimization.}
+Following \citet{gourmelon2022}, \texttt{BaseUNet} is a 4-stage encoder--decoder U-Net~\citep{ronneberger2015} with 32 base channels, \texttt{LeakyReLU(0.1)}, and an ASPP~\citep{chen2017} bottleneck (5.40M trainable parameters). Three modifications distinguish our architecture from \citet{gourmelon2022}:
+\begin{enumerate}
+  \item \textbf{GroupNorm instead of BatchNorm:} We use \texttt{GroupNorm(8)}~\citep{wu2018} so activations remain independent of batch statistics under severe cross-glacier radiometric shifts (e.g., bright \texttt{JAC} vs.\ dark \texttt{COL}).
+  \item \textbf{Bottleneck-matched ASPP:} At a $16 \times 16$ bottleneck ($256 / 16$), a $3\times 3$ kernel with dilation $d=8$ spans $17 \times 17$ cells and places outer taps entirely on zero-padding. We therefore replace $d=8$ with three dilated $3\times 3$ branches ($d \in \{1, 2, 4\}$, kernels $3\times 3, 5\times 5, 9\times 9$) plus an \texttt{AdaptiveAvgPool2d(1)} global context branch (4 branches $\times 128 = 512$ channels), paired with spatial dropout (\texttt{Dropout2d(0.2)}) in deep blocks (\texttt{enc4}, \texttt{ASPP}, \texttt{dec4}).
+  \item \textbf{Optimization:} We retain the Optuna-validated unweighted \texttt{DiceCELoss} ($0.5\,\mathcal{L}_{\text{CE}} + 0.5\,\mathcal{L}_{\text{MacroSoftDice}}$) and global gradient clipping ($\|\nabla\|_2 \le 1.0$) of \citet{gourmelon2022}, but pair them with \texttt{AdamW} (initial $\text{lr} = 2\times 10^{-4}$, weight decay $10^{-4}$) and \texttt{ReduceLROnPlateau} on validation mIoU (factor $0.5$, patience 8, $\Delta_{\min}=0.005$, cooldown 2, $\text{lr}_{\min}=10^{-5}$) plus early stopping (patience 25, max 150 epochs) instead of \texttt{Adam} with a cyclic schedule.
+\end{enumerate}
+
+\paragraph{Sliding-window inference.}
+Following \citet{isensee2021} and \citet{gourmelon2022}, validation and test scenes are evaluated at full unpadded resolution using overlapping $256 \times 256$ sliding windows (50\% overlap, stride 128) blended with a 2D Gaussian importance kernel and edge-snapped final windows, avoiding border padding and stitching artifacts. Because our objective is zone-based glacier surface area rather than 1-pixel calving-front line extraction, we omit the front-delineation skeletonization and bounding-box post-processing of \citet{gourmelon2022}.
+
+\paragraph{Iterative baseline refinement.}
+Five iterations led to the current baseline (quantitative results in Table~\ref{tab:baseline-iterations}):
+\begin{itemize}
+  \item \textbf{Iter.\ 1} ($256^2$ fixed tiles, 90/10 split, weighted CE): exposed temporal leakage between train and validation ($\text{val mIoU}=0.8283$ vs.\ $\text{test mIoU}=0.5572$).
+  \item \textbf{Iter.\ 2} ($512^2$ padded tiles, hold-out \texttt{Crane}, $c=64$, weighted CE): removed leakage, but fixed grids, border seams, synthetic zero-padding, and weighted CE inflated \texttt{NA} and false positives.
+  \item \textbf{Iter.\ 3} ($256^2$ random crops, $c=32$ + ASPP $d=(1,2,4,8)$, \texttt{DiceCELoss}, global z-score, sliding-window eval): clean unpadded evaluation, but exposed \texttt{JAC}/\texttt{TSX} skew, out-of-bounds $d=8$ dilation, and a leaky \texttt{mask == NA} zero-clamping shortcut.
+  \item \textbf{Iter.\ 4} ($512^2$ random crops, batch size 4, per-scene z-score over $\text{SAR}>0$, $\text{lr}=10^{-3}$, damped sampler, 73 epochs): suffered severe \texttt{GLACIER} overprediction (84.2\% of \texttt{COL}, 65.7\% of \texttt{Mapple}, test mIoU collapsing to $0.4381$). Diagnostic analysis revealed two causes: (i) $512^2$ crops cover 24\%--40\% of each scene (42\%--62\% overlap between random crops on the same glacier vs.\ 8.5\%--15.6\% at $256^2$), causing the model to memorize the 4 static training fjord silhouettes and default unrecognized test terrain to the 59.5\% majority class \texttt{GLACIER}; and (ii) per-scene z-score shifted $\text{SAR}=0$ between $-0.56$ and $-1.97$ across scenes, eroding dark \texttt{OCEAN} and interior \texttt{NA} shadow contrast.
+  \item \textbf{Iter.\ 5 (Current):} Reverts to $256^2$ crops (batch size 16), global train-split z-score with leak-free $\text{SAR}=0$ preservation, mild jitter ($p=0.1$), bottleneck-matched ASPP ($d=(1,2,4)$ + global pool), \texttt{LeakyReLU(0.1)}, $\text{lr}=2\times 10^{-4}$, and gradient clipping ($1.0$), while keeping the damped sampler and LOGO validation.
+\end{itemize}
+
 \subsection{Fine-tuning on the first year of data}
+\textbf{[TODO -- Edouard]} Following the transfer-learning principle of \citet{tajbakhsh2016}, describe the first-year fine-tuning protocol for \texttt{COL} and \texttt{Mapple} (splitting each test glacier into acquisitions within 365 days of its first timestamp for fine-tuning and evaluating strictly on post-year-1 acquisitions, learning-rate schedule, frozen vs.\ unfrozen layers, and regularization).
+
 \subsection{Sensor-discriminative loss}
+\textbf{[TODO -- Iustin]} Describe the auxiliary sensor-classification head (operating on the 3 physical radar bands X/C/L defined in \texttt{RadarBand} or individual missions), joint loss formulation ($\mathcal{L}_{\text{seg}} + \lambda\,\mathcal{L}_{\text{sensor}}$), and whether the branch is trained adversarially (gradient reversal) or multi-task to reduce sensor-induced domain shift.
+
 \subsection{Glacier area and trend estimation}
+\textbf{[TODO]} For each test scene $t$ of \texttt{COL} and \texttt{Mapple}, glacier surface area $A(t)$ is computed in $\text{km}^2$ from predicted \texttt{GLACIER} pixels restricted to the glacier-specific valid evaluation mask $M_{\text{valid}}$ (the complement of the union of all \texttt{NA} regions across the glacier's time series, ensuring SAR shadow variability does not bias area estimates):
+\begin{equation}
+  A(t) = N_{\text{glacier} \cap M_{\text{valid}}}(t) \times (0.02\,\text{km})^2.
+\end{equation}
+Multi-year area trends (slope and confidence interval/standard error via linear regression), relative area error against ground-truth masks, and per-sensor error breakdowns will be reported once final model predictions are generated.
 
 \section{Results}
-Graded (3 points): several relevant metrics on the train and validation splits, and computational complexity (training time, inference time). A few maps are expected.
 
 \subsection{Baseline}
-Asked: IoU of the glacier class on the test set.
+Table~\ref{tab:baseline-iterations} tracks our iterative baseline progression, and Table~\ref{tab:per-glacier-baseline} breaks down test performance separately on \texttt{COL} (64 scenes) and \texttt{Mapple} (56 scenes) to expose the geographical complexity gap. Because \texttt{COL} represents 88.6\% of test pixels, overall test mIoU is heavily dominated by \texttt{COL}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Iterative baseline evolution on validation (\texttt{Crane}, except Iter.\ 1) and full out-of-sample test set (\texttt{COL} + \texttt{Mapple}). Primary target metric: \texttt{GLACIER} IoU.}
+  \label{tab:baseline-iterations}
+  \small
+  \begin{tabular}{@{}lccccccc@{}}
+    \toprule
+    Iteration & Val mIoU & Test mIoU & \texttt{NA} IoU & \texttt{ROCK} IoU & \texttt{GLACIER} IoU & \texttt{OCEAN} IoU & Test Loss \\
+    \midrule
+    Iter.\ 1 ($256^2$, 90/10, WCE) & 0.8283 & 0.5572 & ---    & 0.4803 & 0.5635 & 0.2310 & --- \\
+    Iter.\ 2 ($512^2$ pad, LOGO, WCE) & 0.7257 & 0.5677 & 0.9652 & 0.4423 & 0.5783 & 0.2850 & --- \\
+    Iter.\ 3 ($256^2$, ASPP, Dice+CE) & 0.7769 & 0.5122 & 0.7901 & 0.3694 & 0.5756 & 0.3136 & 0.5225 \\
+    Iter.\ 4 ($512^2$, per-scene norm) & 0.7447 & 0.4381 & 0.8131 & 0.2092 & 0.5556 & 0.1746 & 0.9202 \\
+    Iter.\ 5 ($256^2$, global norm, clipped) & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    \midrule
+    Ref.~\citet{gourmelon2022} (5 glaciers) & 0.880\textsuperscript{*} & 0.697 & 0.909 & 0.535 & 0.685 & 0.660 & --- \\
+    \bottomrule
+  \end{tabular}
+  \par\smallskip\footnotesize\textsuperscript{*}In-sample 90/10 validation split across all 5 training glaciers.
+\end{table}
+
+\begin{table}[htbp]
+  \centering
+  \caption{Per-glacier out-of-sample test breakdown (\texttt{COL} vs.\ \texttt{Mapple}). Iteration 4 values are shown alongside placeholders for Iteration 5.}
+  \label{tab:per-glacier-baseline}
+  \small
+  \begin{tabular}{@{}llcccccc@{}}
+    \toprule
+    Model & Glacier & mIoU & Macro F1 & OA & \texttt{ROCK} IoU & \texttt{GLACIER} IoU & \texttt{OCEAN} IoU \\
+    \midrule
+    Iter.\ 4 & \texttt{COL} (64 scenes) & 0.4154 & 0.5376 & 0.6107 & 0.1770 & 0.5511 & 0.1496 \\
+    Iter.\ 4 & \texttt{Mapple} (56 scenes) & 0.5827 & 0.7045 & 0.7231 & 0.5121 & 0.6003 & 0.2585 \\
+    \midrule
+    Iter.\ 5 & \texttt{COL} (64 scenes) & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    Iter.\ 5 & \texttt{Mapple} (56 scenes) & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Figures~\ref{fig:base-history}, \ref{fig:base-cm}, and \ref{fig:base-preds} present the training/validation dynamics, test confusion matrix, and qualitative segmentation maps for Iteration 5.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/base_unet_training_history.png}
+  \caption{Baseline (Iteration 5) training vs.\ validation loss and validation segmentation metrics across epochs on held-out glacier \texttt{Crane}.}
+  \label{fig:base-history}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.62\linewidth]{figures/base_unet_confusion_matrix.png}
+  \caption{Row-normalized pixel-level confusion matrix of the baseline model (Iteration 5) on the combined out-of-sample test set (\texttt{COL} + \texttt{Mapple}).}
+  \label{fig:base-cm}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.95\linewidth]{figures/base_unet_predictions.png}
+  \caption{Representative baseline (Iteration 5) qualitative segmentation maps on unseen \texttt{COL} and \texttt{Mapple} test scenes (SAR input, ground-truth zones, and model prediction).}
+  \label{fig:base-preds}
+\end{figure}
 
 \subsection{Comparison of the models}
-Asked: baseline against the extensions. With fine-tuning, score only the images taken after the first year.
+Table~\ref{tab:model-comparison} compares the baseline against both extensions. To prevent data leakage from the first-year fine-tuning scenes, fine-tuned models are evaluated strictly on acquisitions occurring more than 365 days after each test glacier's first acquisition.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Comparison of Baseline, First-Year Fine-Tuning, and Sensor-Discriminative Loss models on the test set.}
+  \label{tab:model-comparison}
+  \small
+  \begin{tabular}{@{}llccccc@{}}
+    \toprule
+    Model & Eval Subset & mIoU & \texttt{GLACIER} IoU & \texttt{ROCK} IoU & \texttt{OCEAN} IoU & Infer (ms/scene) \\
+    \midrule
+    Baseline (Iter.\ 5) & Full test & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    Baseline (Iter.\ 5) & Post-year-1 & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    Fine-tuned (Ext.\ A) & Post-year-1 & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    Sensor-disc.\ (Ext.\ B) & Full test & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \subsection{Glacier area over time}
-Asked: area of Columbia and Mapple over the years, trends with uncertainty, relative error against the ground truth, and errors per sensor.
+\textbf{[TODO]} Populate with the multi-year glacier surface area time series for \texttt{COL} and \texttt{Mapple}, linear trend slopes with uncertainty bounds, relative area error against ground-truth masks, and per-sensor error breakdown (comparing \texttt{TDX}, \texttt{TSX}, \texttt{S1}, \texttt{ENVISAT}, \texttt{ERS}, and \texttt{PALSAR}).
+
+% Uncomment once the area-trend figure is generated:
+% \begin{figure}[htbp]
+%   \centering
+%   \includegraphics[width=0.95\linewidth]{figures/glacier_area_trends.png}
+%   \caption{Estimated vs.\ ground-truth glacier surface area over time for Columbia (\texttt{COL}) and \texttt{Mapple}, with linear trend uncertainty and per-sensor residuals.}
+%   \label{fig:area-trends}
+% \end{figure}
 
 \subsection{Computational cost}
+Training wall-clock time, peak GPU memory, inference latency per scene (synchronized CUDA timing around sliding-window forward passes in \texttt{evaluate()}), and estimated energy/carbon footprint (via \texttt{codecarbon} in offline mode for Switzerland, \texttt{CHE}) are logged automatically in \texttt{COST.md}. Table~\ref{tab:compute-cost} summarizes the cumulative baseline runs recorded so far on a single NVIDIA Tesla V100-SXM2-32GB GPU, together with placeholders for Iteration 5 and the two extensions.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Training duration, inference latency, and estimated energy/CO\textsubscript{2}eq footprint (\texttt{Tesla V100-SXM2-32GB}, Switzerland grid factor via \texttt{codecarbon}).}
+  \label{tab:compute-cost}
+  \small
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Run / Model & Epochs & Train Time (s) & Infer (ms/scene) & Energy (kWh) & CO\textsubscript{2}eq (kg) \\
+    \midrule
+    Prior baseline iterations (6 logged runs) & 170 & 41,464.8 & --- & 3.5920 & 0.1368 \\
+    Baseline Iter.\ 5 (\texttt{base\_unet\_256}) & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    Fine-tuned (Ext.\ A) & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    Sensor-discriminative (Ext.\ B) & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
 
 \section{Discussion}
-Graded (2 points, for the whole report): clear writing, readable and complete graphics (e.g.\ axis titles), results analysed, discussion in terms of scientific output, limitations clearly discussed.
 
 \subsection{Reliability for monitoring glacier change}
-Asked: say clearly if any of the models is reliable for this. A well-argued negative result is acceptable.
+\textbf{[TBD after Iteration 5 and extension runs]} Preliminary evidence from Iterations 1--4 demonstrates that out-of-sample glacier segmentation exhibits a large reliability gap between topographically simple Antarctic valley glaciers (\texttt{Mapple}, up to 0.60 \texttt{GLACIER} IoU even in the degraded Iter.\ 4 run) and geometrically complex, rock-dominated multi-front Alaskan fjords (\texttt{COL}). When generalization degrades, systematic overprediction of \texttt{GLACIER} over dark open water and unmapped rock outcrops creates a positive area bias that can mask or distort real multi-year retreat signals. We will finalize the reliability verdict once Iteration 5, first-year fine-tuning, and the multi-year area trend residuals are evaluated.
 
-\subsection{Limitations}
+\subsection{Limitations and future improvements}
+Our analysis identifies five concrete limitations, several of which point directly to improvements demonstrated in \citet{gourmelon2022}:
+\begin{enumerate}
+  \item \textbf{Limited training glacier diversity:} Holding out \texttt{Crane} leaves only 4 training glaciers (and removes the most rock-rich training site, 19.0\% \texttt{ROCK}), restricting the variety of fjord geometries seen during training. Once hyperparameters are fixed, retraining on all 5 training glaciers (as done by \citet{gourmelon2022}) or performing multi-glacier cross-validation ensembling should substantially narrow the gap on \texttt{COL}.
+  \item \textbf{Static rock-outcrop labels:} As noted by \citet{gourmelon2022}, CaFFe uses fixed rock polygons per glacier regardless of snow cover or glacier thinning, introducing irreducible label noise in \texttt{ROCK} vs.\ \texttt{GLACIER} boundaries.
+  \item \textbf{M\'elange vs.\ open-water backscatter contrast:} Nearly half of weighted training draws (\texttt{DBE} + \texttt{JAC}) contain bright ice-m\'elange ocean, whereas \texttt{COL} and \texttt{Mapple} feature dark open water and seasonal sea ice. Adding winter-heavy augmentation, elastic \emph{wrap} deformations, and connected-component ocean gap-filling post-processing---as employed in \citet{gourmelon2022}---alongside multi-task joint front+zone training are promising next steps.
+  \item \textbf{Sensor mismatch and metadata utilization:} Unseen test missions (\texttt{TDX}) and scarce training missions (\texttt{S1}) introduce radiometric shifts that single-channel intensity inputs cannot disambiguate without explicit radar-band conditioning or sensor-discriminative objectives.
+  \item \textbf{Carbon-tracking estimation uncertainty:} On shared cluster nodes without readable Intel RAPL counters, \texttt{codecarbon} falls back to CPU TDP load estimation, so reported energy and CO\textsubscript{2}eq values should be interpreted as order-of-magnitude estimates rather than metered measurements.
+\end{enumerate}
 
 \section{Conclusion}
+We developed a modular, reproducible SAR glacier zone segmentation pipeline adapting the U-Net+ASPP methodology of \citet{gourmelon2022} with leave-one-glacier-out validation, damped glacier--sensor sampling, leak-free $\text{SAR}=0$ preservation, GroupNorm, bottleneck-matched ASPP, and Gaussian-blended sliding-window inference. Iterative failure analysis showed why large $512^2$ crops and per-scene normalization severely degraded out-of-sample generalization via geometry memorization and loss of dark-backscatter anchoring, motivating our stabilized $256^2$ Iteration 5 baseline. \textbf{[TBD: summarize final quantitative comparison against Extensions A and B and final verdict on multi-year glacier surface monitoring reliability once GPU runs complete.]}
 
-\nocite{*} % lists every reference, cited or not: delete this line once you cite them
 \bibliographystyle{unsrtnat}
 \bibliography{references}
 
