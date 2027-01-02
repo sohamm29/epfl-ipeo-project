@@ -132,11 +132,11 @@ We implement a compact 4-stage \texttt{BaseUNet} ($c=32$, GroupNorm, \texttt{Lea
 \paragraph{Baseline iterations and failure analysis.}
 Five iterations led to the current setup (Table~\ref{tab:baseline-iterations}):
 \begin{enumerate}
-  \item \textbf{Iter.\ 1 ($256^2$ fixed tiles, 90/10 split, Adam, Weighted CE):} Mixing dates of the same 5 glaciers across train/val caused temporal leakage ($\text{val mIoU}=0.8283 \to \text{test mIoU}=0.5572$).
-  \item \textbf{Iter.\ 2 ($512^2$ padded tiles, hold-out \texttt{Crane}, $c=64$, AdamW + Dropout, Weighted CE):} Fixed leakage, but weighted CE over-predicted false positives, fixed grids caused coordinate memorization, non-overlapping tiles created seams, and zero-padding inflated \texttt{NA}.
-  \item \textbf{Iter.\ 3 ($256^2$ random crops, $c=32$ + ASPP, \texttt{DiceCELoss}, global z-score, sliding-window eval):} Removed padding bias, but exposed domain shift on rock-heavy \texttt{COL} (88.6\% of test pixels), \texttt{JAC}/\texttt{TSX} skew, out-of-bounds ASPP $d=8$ at $16\times 16$, and a leaky \texttt{mask == NA} zero-clamping shortcut.
-  \item \textbf{Iter.\ 4 ($512^2$ random crops, bs 4, per-scene z-score, $\text{lr}=10^{-3}$, 73 epochs):} Severe \texttt{GLACIER} overprediction (84.2\% of \texttt{COL}, 65.7\% of \texttt{Mapple}; $\text{test mIoU}=0.4381$, \texttt{COL} $0.4154$, \texttt{Mapple} $0.5827$). Large $512^2$ crops (42\%--62\% same-glacier overlap) and high LR overfit the 4 static training fjord geometries, while per-scene normalization shifted $\text{SAR}=0$ between $-0.56$ and $-1.97$ and erased dark \texttt{OCEAN} contrast.
-  \item \textbf{Iter.\ 5 (Current):} Reverts to $256^2$ random crops (bs 16), global train z-score with leak-free $\text{SAR}=0$ preservation, mild jitter ($p=0.1$), bottleneck-matched ASPP ($d=(1,2,4)$ + global pool), $\text{lr}=2\times 10^{-4}$, and gradient clipping ($1.0$), keeping the damped sampler and LOGO split.
+  \item \textbf{Iter.\ 1 ($256^2$ fixed tiles, 90/10 split, Adam, Weighted CE):} Mixing dates of the same 5 glaciers across train/val caused temporal leakage.
+  \item \textbf{Iter.\ 2 ($512^2$ padded tiles, hold-out \texttt{Crane}, $c=64$, AdamW + Dropout, Weighted CE):} Withheld a whole glacier, to mimic testing as much as possible due to potential temporal leakage from Iteration 1. Increased tile size, to get more global context of image and added weighted CE to compensate for class imbalance. 
+  \item \textbf{Iter.\ 3 ($256^2$ random crops, $c=32$ + ASPP, \texttt{DiceCELoss}, global z-score, sliding-window eval):} We realised there was serious overfitting with the \texttt{NA}, this was due to tiles initially not being randomly cropped, so certain tiles were hence padded, and the padded value that was chosen was 0, the same class value for \texttt{NA}. This made it extremely trivial for the model to predict class, which inflated \texttt{NA} IoU values, and consequently overall values. Here we further added ASPP $d=8$ at $16\times 16$ to be able to extract more global features from model without losing spatial resolution. Introduced random croppings to avoid coordinate memorization and the need for padding. Added sliding window evaluation so that overall prediction has context, and border predictions aren't blocked.
+  \item \textbf{Iter.\ 4 ($512^2$ random crops, bs 4, per-scene z-score, $\text{lr}=10^{-3}$, 73 epochs):} Severe \texttt{GLACIER} overprediction (84.2\% of \texttt{COL}, 65.7\% of \texttt{Mapple}; $\text{test mIoU}=0.4381$, \texttt{COL} $0.4154$, \texttt{Mapple} $0.5827$). Large $512^2$ crops (42\%--62\% same-glacier overlap) and high LR overfit the 4 static training fjord geometries, while per-scene normalization shifted $\text{SAR}=0$ between $-0.56$ and $-1.97$ and erased dark \texttt{OCEAN} contrast. The per-scene normalization was introduced due to the large shifts between glaciers, given the segmentation image was rich we wished to see if we could model a relative relationship instead of absolute values, but this convoluted the significance of the SAR wavelength outputs.
+  \item \textbf{Iter.\ 5 (Current):} Adds a damped sampler, to enforce class balance at train time, so model learns sensor and glacier discrepancies and generalises better. Reverts to $256^2$ random crops (bs 16), while $512$ allowed for a greater global perspective, there were very few images per batch due to 512 almost covering entire scene, and VRAM limitations, which hindered progression. Global train z-score was re-introduced with leak-free $\text{SAR}=0$ preservation, mild jitter ($p=0.1$), bottleneck-matched ASPP ($d=(1,2,4)$ + global pool), $\text{lr}=2\times 10^{-4}$, and gradient clipping ($1.0$), keeping the damped sampler and LOGO split.
 \end{enumerate}
 
 \begin{table}[H]
@@ -148,11 +148,11 @@ Five iterations led to the current setup (Table~\ref{tab:baseline-iterations}):
     \toprule
     Iteration & Val mIoU & Test mIoU & \texttt{NA} IoU & \texttt{ROCK} IoU & \texttt{GLACIER} IoU & \texttt{OCEAN} IoU & Test Loss \\
     \midrule
-    Iter.\ 1 ($256^2$, 90/10, WCE) & 0.8283 & 0.5572 & --- & 0.4803 & 0.5635 & 0.2310 & --- \\
+    Iter.\ 1 ($256^2$, 90/10, WCE) & 0.8283 & 0.5572 & 0.951 & 0.4803 & 0.5635 & 0.2310 & --- \\
     Iter.\ 2 ($512^2$ pad, LOGO, WCE) & 0.7257 & 0.5677 & 0.9652 & 0.4423 & 0.5783 & 0.2850 & --- \\
     Iter.\ 3 ($256^2$, ASPP, Dice+CE) & 0.7769 & 0.5122 & 0.7901 & 0.3694 & 0.5756 & 0.3136 & 0.5225 \\
     Iter.\ 4 ($512^2$, per-scene norm) & 0.7447 & 0.4381 & 0.8131 & 0.2092 & 0.5556 & 0.1746 & 0.9202 \\
-    Iter.\ 5 ($256^2$, global norm, clipped) & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} & \textbf{[TBD]} \\
+    Iter.\ 5 ($256^2$, global norm, clipped) & 0.8035 & 0.5615 & 0.8147 & 0.3859 & 0.5901 & 0.4551 & 0.4820\\
     \bottomrule
   \end{tabular}%
   }
@@ -200,7 +200,7 @@ Five iterations led to the current setup (Table~\ref{tab:baseline-iterations}):
 \textbf{[TBD]}
 
 \subsection{Computational cost}
-\textbf{[TBD]} All training and evaluation runs were executed on a single NVIDIA Tesla V100-SXM2-32GB GPU (300\,W TDP, 9,537\,MiB VRAM quota, Driver 580.196.11, CUDA 13.0); full logged compute and carbon metrics from \texttt{COST.md} are provided in Appendix~\ref{app:cost}.
+All training and evaluation runs were executed on gnoto, with a single NVIDIA Tesla V100 (32GB, 9GB VRAM available); a peak VRAM usage of 3.2GB was identified. Furthermore, using the \texttt{codecarbon} GitHub library we tracked the energy consumption and carbon metrics across trainings: 7 runs totaling 257 epochs (51,613.8\,s / 14.34\,h) consumed 4.1976\,kWh and emitted 0.1605\,kg CO\textsubscript{2}eq (full breakdown in \texttt{COST.md} and Appendix~\ref{app:cost}).
 
 \section{Discussion and Conclusion}
 \textbf{[TODO]}
@@ -212,7 +212,7 @@ Five iterations led to the current setup (Table~\ref{tab:baseline-iterations}):
 \section{Compute and Carbon Footprint Log}
 \label{app:cost}
 
-All models were trained on a single NVIDIA Tesla V100-SXM2-32GB GPU (300\,W TDP, 9,537\,MiB VRAM quota, Driver 580.196.11, CUDA 13.0). Wall-clock CUDA training duration and estimated electricity/CO\textsubscript{2}eq emissions are tracked automatically in \texttt{COST.md} via \texttt{codecarbon} (offline mode, Switzerland grid factor \texttt{CHE}; note that cluster nodes without readable Intel RAPL counters fall back to TDP load estimation). Table~\ref{tab:cost-log} reports all runs logged so far.
+Estimated electricity/CO\textsubscript{2}eq emissions are tracked automatically in \texttt{COST.md} via \texttt{codecarbon} (offline mode, Switzerland grid factor \texttt{CHE}). Table~\ref{tab:cost-log} reports all runs.
 
 \begin{table}[H]
   \centering
@@ -229,8 +229,9 @@ All models were trained on a single NVIDIA Tesla V100-SXM2-32GB GPU (300\,W TDP,
     2026-12-30 02:49:00 & \texttt{unet-base} & 40 & $1 \times$ Tesla V100-SXM2-32GB & 12,351.2 & 0.7345 & 0.0256 \\
     2026-12-30 16:17:09 & \texttt{unet-base} & 50 & $1 \times$ Tesla V100-SXM2-32GB & 11,935.7 & 1.5982 & 0.0627 \\
     2026-12-31 01:08:45 & \texttt{unet-base} & 40 & $1 \times$ Tesla V100-SXM2-32GB & 4,832.9 & 0.4135 & 0.0162 \\
+    2027-01-02 03:42:30 & \texttt{unet-base} & 87 & $1 \times$ Tesla V100-SXM2-32GB & 10,149.0 & 0.6056 & 0.0237 \\
     \midrule
-    \textbf{Total (6 runs)} & --- & \textbf{170} & --- & \textbf{41,464.8} & \textbf{3.5920} & \textbf{0.1368} \\
+    \textbf{Total (7 runs)} & --- & \textbf{257} & --- & \textbf{51,613.8} & \textbf{4.1976} & \textbf{0.1605} \\
     \bottomrule
   \end{tabular}%
   }
